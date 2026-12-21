@@ -1,0 +1,291 @@
+const app = document.getElementById("app");
+const banner = document.getElementById("banner");
+const state = { snapshot: null, filter: "all", chartTf: "m5" };
+
+function route() {
+  const hash = location.hash.replace(/^#/, "") || "/";
+  document.querySelectorAll("nav a").forEach((link) => {
+    link.classList.toggle("active", link.getAttribute("href") === `#${hash}` || (hash.startsWith("/symbol/") && link.dataset.nav === "overview"));
+  });
+  if (hash.startsWith("/symbol/")) return renderSymbol(decodeURIComponent(hash.slice("/symbol/".length)));
+  if (hash === "/alerts") return renderAlerts();
+  if (hash === "/rules") return renderRules();
+  return renderOverview();
+}
+
+function fmtTime(ms) {
+  if (!ms) return "—";
+  const date = new Date(ms > 1e12 ? ms : ms * 1000);
+  const gmt = date.toISOString().replace(".000Z", "Z");
+  const eat = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(date);
+  return `${gmt} · ${eat} EAT`;
+}
+
+function num(value, digits = 4) {
+  if (!Number.isFinite(value)) return "—";
+  return Number(value).toLocaleString("en-US", { maximumFractionDigits: digits });
+}
+
+function pill(status) {
+  return `<span class="pill ${status}">${status}</span>`;
+}
+
+function feedPill(feed) {
+  const label = feed === "live" ? "live public feed" : feed === "demo-fallback" ? "demo fallback" : "demo feed";
+  return `<span class="pill ${feed}">${label}</span>`;
+}
+
+function setBanner(snapshot) {
+  const live = snapshot.feedSummary.liveCount;
+  const demo = snapshot.feedSummary.demoCount;
+  banner.hidden = false;
+  banner.innerHTML = `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${demo} symbols use a labeled demo feed because those names are not on the public feed available here and no MT5 credentials are configured. Live prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
+}
+
+async function loadSnapshot() {
+  const res = await fetch("/api/snapshot");
+  state.snapshot = await res.json();
+  setBanner(state.snapshot);
+  route();
+}
+
+function renderOverview() {
+  const snap = state.snapshot;
+  if (!snap) {
+    app.innerHTML = `<p class="muted">Loading symbols…</p>`;
+    return;
+  }
+  const counts = snap.symbols.reduce((acc, row) => {
+    acc[row.status] = (acc[row.status] || 0) + 1;
+    return acc;
+  }, {});
+  const filters = ["all", "watching", "triggered", "expired", "invalidated", "skipped", "scanning"];
+  const rows = snap.symbols.filter((row) => state.filter === "all" || row.status === state.filter);
+  app.innerHTML = `
+    <section class="cards">
+      <div class="card"><span class="muted">Symbols</span><b>25</b></div>
+      <div class="card"><span class="muted">Watching</span><b>${counts.watching || 0}</b></div>
+      <div class="card"><span class="muted">Triggered</span><b>${counts.triggered || 0}</b></div>
+      <div class="card"><span class="muted">Skipped / finished</span><b>${(counts.skipped || 0) + (counts.expired || 0) + (counts.invalidated || 0)}</b></div>
+    </section>
+    <div class="filters">
+      ${filters.map((name) => `<button data-filter="${name}" class="${state.filter === name ? "active" : ""}">${name}</button>`).join("")}
+    </div>
+    <section class="panel">
+      <table class="symbol-table">
+        <thead>
+          <tr>
+            <th>Symbol</th><th>Feed</th><th>Price</th><th>M15 bias</th><th>Status</th><th>Event</th><th>Note</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => `
+            <tr>
+              <td><a href="#/symbol/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
+              <td>${feedPill(row.feed)}</td>
+              <td>${num(row.price)}</td>
+              <td>${row.bias || "—"}</td>
+              <td>${pill(row.status)}</td>
+              <td>${row.entryType || "—"}<div class="muted">${row.direction || ""}</div></td>
+              <td class="muted">${row.reason || ""}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </section>
+  `;
+  app.querySelectorAll("[data-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.filter = button.dataset.filter;
+      renderOverview();
+    });
+  });
+}
+
+async function renderSymbol(name) {
+  app.innerHTML = `<p class="muted">Loading ${name}…</p>`;
+  const res = await fetch(`/api/symbols/${encodeURIComponent(name)}`);
+  if (!res.ok) {
+    app.innerHTML = `<p>Unknown symbol.</p>`;
+    return;
+  }
+  const detail = await res.json();
+  const signal = detail.signal || {};
+  app.innerHTML = `
+    <p><a href="#/">← All 25 symbols</a></p>
+    <section class="detail-grid">
+      <div class="panel">
+        <div class="tf">
+          <button data-tf="m15">Bias M15</button>
+          <button data-tf="m5">Setup M5</button>
+          <button data-tf="m1">Trigger M1</button>
+        </div>
+        <div class="chart-wrap"><canvas id="chart" width="900" height="340"></canvas></div>
+        <p class="muted">Closed candles only. Swings are marked after two candles on each side have closed. Patterns on these synthetic indices are not evidence of order flow.</p>
+      </div>
+      <div class="panel">
+        <h2>${detail.name}</h2>
+        <p>${feedPill(detail.feed)} ${pill(detail.status)}</p>
+        <p class="muted">${detail.feedLabel}</p>
+        <div class="kv">
+          <span>Label</span><b>price-rule event</b>
+          <span>Price</span><b>${num(detail.price)}</b>
+          <span>Bid / ask</span><b>${num(detail.bid)} / ${num(detail.ask)}</b>
+          <span>Bias M15</span><b>${signal.bias?.state || "—"}</b>
+          <span>Direction</span><b>${signal.direction || "—"}</b>
+          <span>Entry type</span><b>${signal.entryType || "—"}</b>
+          <span>Location</span><b>${signal.locationZone ? `${num(signal.locationZone.low)} – ${num(signal.locationZone.high)}` : "—"}</b>
+          <span>Stop</span><b>${num(signal.stop)}</b>
+          <span>Invalidation</span><b>${num(signal.invalidation)}</b>
+          <span>First target</span><b>${num(signal.target)}</b>
+          <span>Stop distance</span><b>${num(signal.stopDistance)}</b>
+          <span>Expiry</span><b>${signal.expiresAt ? fmtTime(signal.expiresAt) : "—"}</b>
+          <span>Updated</span><b>${fmtTime(signal.updatedAt)}</b>
+        </div>
+        <p>${signal.triggerRule || signal.reason || ""}</p>
+        <p class="muted">${signal.volumeNote || ""}</p>
+        <p class="muted">${signal.stopsLevelNote || ""}</p>
+        <h3>Risk notes</h3>
+        <ul class="notes">${(signal.riskNotes || []).map((note) => `<li>${note}</li>`).join("")}</ul>
+      </div>
+    </section>
+  `;
+  app.querySelectorAll("[data-tf]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.tf === state.chartTf);
+    button.addEventListener("click", () => {
+      state.chartTf = button.dataset.tf;
+      drawChart(detail, state.chartTf);
+      app.querySelectorAll("[data-tf]").forEach((item) => item.classList.toggle("active", item.dataset.tf === state.chartTf));
+    });
+  });
+  drawChart(detail, state.chartTf);
+}
+
+function drawChart(detail, tf) {
+  const canvas = document.getElementById("chart");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const candles = (detail.chart?.[tf] || []).slice(-60);
+  const width = canvas.width;
+  const height = canvas.height;
+  ctx.clearRect(0, 0, width, height);
+  if (!candles.length) return;
+  const plan = detail.plan || {};
+  const levels = [plan.stop, plan.invalidation, plan.level, plan.zoneLow, plan.zoneHigh, plan.target].filter(Number.isFinite);
+  const highs = candles.map((c) => c.high).concat(levels);
+  const lows = candles.map((c) => c.low).concat(levels);
+  const max = Math.max(...highs);
+  const min = Math.min(...lows);
+  const pad = (max - min) * 0.08 || 1;
+  const top = max + pad;
+  const bot = min - pad;
+  const y = (price) => ((top - price) / (top - bot)) * (height - 20) + 10;
+  const slot = width / candles.length;
+
+  if (Number.isFinite(plan.zoneLow) && Number.isFinite(plan.zoneHigh)) {
+    ctx.fillStyle = "rgba(214,177,90,0.12)";
+    const y1 = y(plan.zoneHigh);
+    const y2 = y(plan.zoneLow);
+    ctx.fillRect(0, Math.min(y1, y2), width, Math.abs(y2 - y1));
+  }
+
+  const line = (price, color, label) => {
+    if (!Number.isFinite(price)) return;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, y(price));
+    ctx.lineTo(width, y(price));
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(label, 8, y(price) - 4);
+  };
+  line(plan.level, "#d6b15a", "level");
+  line(plan.invalidation, "#d27b6c", "invalidation");
+  line(plan.stop, "#e07a5f", "stop");
+  line(plan.target, "#7dcea0", "target");
+
+  candles.forEach((candle, index) => {
+    const x = index * slot + slot / 2;
+    const up = candle.close >= candle.open;
+    ctx.strokeStyle = up ? "#7dcea0" : "#d27b6c";
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.beginPath();
+    ctx.moveTo(x, y(candle.high));
+    ctx.lineTo(x, y(candle.low));
+    ctx.stroke();
+    const bodyTop = y(Math.max(candle.open, candle.close));
+    const bodyBot = y(Math.min(candle.open, candle.close));
+    ctx.fillRect(x - slot * 0.28, bodyTop, slot * 0.56, Math.max(bodyBot - bodyTop, 1));
+  });
+
+  const swings = tf === "m15" ? detail.swings?.m15 : detail.swings?.m5;
+  if (swings) {
+    ctx.fillStyle = "#7eb6d9";
+    for (const swing of swings.highs || []) {
+      const index = candles.findIndex((candle) => candle.time === swing.time);
+      if (index >= 0) ctx.fillText("SH", index * slot, y(swing.price) - 6);
+    }
+    for (const swing of swings.lows || []) {
+      const index = candles.findIndex((candle) => candle.time === swing.time);
+      if (index >= 0) ctx.fillText("SL", index * slot, y(swing.price) + 12);
+    }
+  }
+}
+
+function renderAlerts() {
+  const snap = state.snapshot;
+  if (!snap) return;
+  app.innerHTML = `
+    <section class="panel">
+      <h2>Alert log</h2>
+      <p class="muted">State changes only. Watching means price entered a location zone. Triggered means the closed-candle rule and checklist passed. Nothing here sends an order.</p>
+      <table>
+        <thead><tr><th>Time</th><th>Symbol</th><th>Status</th><th>Feed</th><th>Reason</th></tr></thead>
+        <tbody>
+          ${snap.alerts.map((alert) => `
+            <tr>
+              <td>${fmtTime(alert.time)}</td>
+              <td><a href="#/symbol/${encodeURIComponent(alert.symbol)}">${alert.symbol}</a></td>
+              <td>${pill(alert.status)}</td>
+              <td>${feedPill(alert.feed)}</td>
+              <td class="muted">${alert.reason}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="5" class="muted">No alert-state changes yet.</td></tr>`}
+        </tbody>
+      </table>
+    </section>
+  `;
+}
+
+function renderRules() {
+  app.innerHTML = `
+    <section class="panel">
+      <h2>Sharp-entry rules used here</h2>
+      <p>Volatility indices only. Default timeframes: bias M15, setup M5, trigger M1. A signal is a price-rule event, not a read of market participants.</p>
+      <ul>
+        <li>Only closed candles count. An unfinished candle cannot confirm a swing or a trigger.</li>
+        <li>Unclear M15 bias is skipped.</li>
+        <li>Type A pullback continuation is used only when bias is up or down.</li>
+        <li>Type B range rejection is used only when bias is a range.</li>
+        <li>Stop and invalidation are written before a triggered alert is published.</li>
+        <li>Watching, triggered, expired, invalidated, and skipped are the alert states.</li>
+        <li>No session or news filter is applied to these 24/7 synthetic names.</li>
+        <li>This platform never places, modifies, or closes orders.</li>
+      </ul>
+      <p class="muted">Educational rules only. Not financial advice. No win rate or profit claim.</p>
+    </section>
+  `;
+}
+
+window.addEventListener("hashchange", route);
+loadSnapshot();
+setInterval(loadSnapshot, 2000);

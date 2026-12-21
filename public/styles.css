@@ -1,0 +1,76 @@
+:root {
+  --bg: #10140f;
+  --panel: #182016;
+  --panel-2: #1f2a1c;
+  --line: #31402c;
+  --text: #e7eedf;
+  --muted: #a8b59e;
+  --accent: #d6b15a;
+  --live: #7dcea0;
+  --demo: #e0a15a;
+  --watch: #7eb6d9;
+  --trig: #d6b15a;
+  --exp: #9aa38f;
+  --inv: #d27b6c;
+  --skip: #b7a0c9;
+  --scan: #8ea08a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+.top, main, footer, .banner { width: min(1180px, calc(100% - 32px)); margin: 0 auto; }
+.top { display: flex; justify-content: space-between; gap: 24px; padding: 28px 0 12px; align-items: end; }
+.eyebrow { margin: 0; color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
+h1 { margin: 4px 0; font-size: 32px; }
+.sub, footer, .muted { color: var(--muted); }
+nav { display: flex; gap: 14px; }
+nav a { padding: 6px 0; border-bottom: 2px solid transparent; }
+nav a.active { border-color: var(--accent); color: var(--text); }
+.banner { margin-top: 8px; padding: 12px 14px; background: #2a2416; border: 1px solid #6a5830; border-radius: 10px; }
+.banner strong { color: var(--accent); }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0; }
+.card, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.card b { display: block; font-size: 22px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+tr:hover td { background: var(--panel-2); }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
+.watching { color: var(--watch); }
+.triggered { color: var(--trig); }
+.expired { color: var(--exp); }
+.invalidated { color: var(--inv); }
+.skipped { color: var(--skip); }
+.scanning { color: var(--scan); }
+.live { color: var(--live); }
+.demo, .demo-fallback { color: var(--demo); }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.filters button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; cursor: pointer; }
+.filters button.active { border-color: var(--accent); color: var(--accent); }
+.detail-grid { display: grid; grid-template-columns: 1.4fr 0.8fr; gap: 12px; }
+.chart-wrap { background: #0c100b; border-radius: 10px; padding: 8px; }
+canvas { width: 100%; height: 340px; display: block; }
+.kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 10px; }
+.kv span { color: var(--muted); }
+.notes { margin: 0; padding-left: 18px; color: var(--muted); }
+.tf { display: flex; gap: 8px; margin-bottom: 8px; }
+footer { padding: 28px 0 40px; }
+@media (max-width: 860px) {
+  .top, .detail-grid, .cards { display: block; }
+  .cards .card, .detail-grid .panel { margin-bottom: 10px; }
+  canvas { height: 260px; }
+  .panel { overflow-x: auto; }
+  .symbol-table, .symbol-table thead, .symbol-table tbody, .symbol-table th, .symbol-table td, .symbol-table tr { display: block; width: 100%; }
+  .symbol-table thead { display: none; }
+  .symbol-table tr { border: 1px solid var(--line); border-radius: 10px; margin: 0 0 10px; padding: 8px; }
+  .symbol-table td { border: 0; padding: 4px 2px; }
+  .symbol-table td::before { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .symbol-table td:nth-child(1)::before { content: "Symbol"; }
+  .symbol-table td:nth-child(2)::before { content: "Feed"; }
+  .symbol-table td:nth-child(3)::before { content: "Price"; }
+  .symbol-table td:nth-child(4)::before { content: "M15 bias"; }
+  .symbol-table td:nth-child(5)::before { content: "Status"; }
+  .symbol-table td:nth-child(6)::before { content: "Event"; }
+  .symbol-table td:nth-child(7)::before { content: "Note"; }
+}

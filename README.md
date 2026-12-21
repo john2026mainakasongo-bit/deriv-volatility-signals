@@ -1,1 +1,41 @@
-# deriv-volatility-signals
+# Deriv Volatility signals
+
+Alerts-only dashboard for the 25 published Deriv MT5 Volatility index names. Scope is Kenya. The desk never places, modifies, or closes orders.
+
+This is an educational price-rule display. It is not financial advice. It does not show win rates, profit claims, or trade instructions.
+
+## Run
+
+```bash
+npm install
+npm start
+```
+
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787).
+
+```bash
+npm test
+```
+
+## What the desk shows
+
+- All 25 symbol names, exact MT5-style spelling
+- Signal status: watching, triggered, expired, invalidated, skipped
+- Chart context on bias M15, setup M5, and trigger M1
+- Stop and invalidation written before a triggered alert
+- Type A pullback continuation and Type B range rejection on closed candles
+- Unclear M15 bias is skipped
+
+## Live versus demo
+
+No MT5 login or Deriv account credentials are configured.
+
+- **Live public feed:** names that the public Deriv Options WebSocket returns without credentials. These quotes are not a Kenya MT5 Market Watch export. Kenya account availability remains unconfirmed.
+- **Demo feed:** names absent from that public feed. The UI labels those rows as demo.
+- If a live request fails, that symbol switches to a labeled demo fallback.
+
+The classic host `ws.derivws.com` is not used. From the build environment it returned HTTP 530.
+
+## Rules
+
+Default timeframes are bias M15, setup M5, and trigger M1. Only closed candles count. Signals are labeled as price-rule events.
