@@ -22,7 +22,7 @@ npm test
 - All 25 symbol names, exact MT5-style spelling
 - Signal status: watching, triggered, expired, invalidated, skipped
 - Chart context on bias M15, setup M5, and trigger M1
-- A trading view with candlesticks and setup marks: swings, location zone, stop, invalidation, target, and trigger candle
+- A compact trading view where the chart is the main surface. Watching and triggered setups show entry, stop, and invalidation. Skipped symbols show the skip reason.
 - Stop and invalidation written before a triggered alert
 - Type A pullback continuation and Type B range rejection on closed candles
 - Unclear M15 bias is skipped
@@ -36,6 +36,8 @@ No MT5 login or Deriv account credentials are configured.
 - If a live request fails, that symbol switches to a labeled demo fallback.
 
 The classic host `ws.derivws.com` is not used. From the build environment it returned HTTP 530.
+
+The server keeps one Deriv public WebSocket. The trading view follows the open symbol on a live stream and updates the latest candle instead of reloading the chart on every tick.
 
 ## Rules
 

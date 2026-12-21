@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atr, classifyBias, evaluateSymbol, findSwings } from "../server/engine.js";
+import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels, triggerCandleLeftLevel } from "../server/engine.js";
 import { closedCandles } from "../server/candles.js";
 
 function c(time, open, high, low, close) {
@@ -152,4 +152,136 @@ test("setup close beyond invalidation marks the alert invalidated", () => {
     },
   });
   assert.equal(result.status, "invalidated");
+});
+
+test("watching setup is invalidated when price trades through the written stop", () => {
+  const m15 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 900, END);
+  const m5 = seriesFromTurns([120, 130, 124, 136, 128, 140, 130, 133], 300, END);
+  const m1 = seriesFromTurns([133, 132, 131, 130, 129, 128, 127], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 98.5,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "watch-stop-1",
+      status: "watching",
+      plan: { direction: "long", invalidation: 100, stop: 99, level: 104, enteredAt: m5.at(-2).time },
+    },
+  });
+  assert.equal(result.status, "invalidated");
+  assert.equal(result.plan.stop, 99);
+});
+
+test("watching long is invalidated when price trades through invalidation", () => {
+  const m15 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 900, END);
+  const m5 = seriesFromTurns([120, 130, 124, 136, 128, 140, 130, 133], 300, END);
+  const m1 = seriesFromTurns([133, 132, 131.5, 131, 130.5, 130, 129.5], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 99.5,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "watch-inv-1",
+      status: "watching",
+      plan: { direction: "long", invalidation: 100, stop: 99, level: 104, enteredAt: m5.at(-2).time },
+    },
+  });
+  assert.equal(result.status, "invalidated");
+});
+
+test("watching short is invalidated when price trades through invalidation", () => {
+  const m15 = seriesFromTurns([140, 120, 130, 110, 122, 100, 112, 104], 900, END);
+  const m5 = seriesFromTurns([120, 110, 116, 106, 112, 102, 108, 105], 300, END);
+  const m1 = seriesFromTurns([105, 106, 105.5, 106.2, 105.8, 106.4, 106], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 111,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "watch-inv-short",
+      status: "watching",
+      plan: { direction: "short", invalidation: 110, stop: 112, level: 106, enteredAt: m5.at(-2).time },
+    },
+  });
+  assert.equal(result.status, "invalidated");
+});
+
+test("long entry zone stays above the stop and invalidation", () => {
+  const plan = clipEntryZone({
+    direction: "long",
+    zoneLow: 626.8084,
+    zoneHigh: 629.6322,
+    stop: 628.1226,
+    invalidation: 628.2203,
+    entryArea: { low: 626.8084, high: 629.6322 },
+  });
+  assert.equal(plan.zoneLow, 628.2203);
+  assert.equal(plan.zoneHigh, 629.6322);
+  assert.ok(plan.zoneLow > plan.stop);
+  assert.ok(plan.zoneLow >= plan.invalidation);
+});
+
+test("short entry zone stays below the stop and invalidation", () => {
+  const plan = clipEntryZone({
+    direction: "short",
+    zoneLow: 7703.11,
+    zoneHigh: 7709.93,
+    stop: 7709.30,
+    invalidation: 7708.70,
+    entryArea: { low: 7703.11, high: 7709.93 },
+  });
+  assert.equal(plan.zoneHigh, 7708.70);
+  assert.equal(plan.zoneLow, 7703.11);
+  assert.ok(plan.zoneHigh < plan.stop);
+  assert.ok(plan.zoneHigh <= plan.invalidation);
+});
+
+test("a long stop stays below invalidation", () => {
+  const plan = orderPlanLevels({
+    direction: "long",
+    stop: 55554.6179,
+    invalidation: 55287.8795,
+    buffer: 56.71,
+  });
+  assert.ok(plan.stop < plan.invalidation);
+});
+
+test("a short stop stays above invalidation", () => {
+  const plan = orderPlanLevels({
+    direction: "short",
+    stop: 55200,
+    invalidation: 55287.8795,
+    buffer: 56.71,
+  });
+  assert.ok(plan.stop > plan.invalidation);
+});
+
+test("a long trigger is rejected after the candle trades through the stop", () => {
+  assert.equal(triggerCandleLeftLevel({
+    direction: "long",
+    stop: 13938.077,
+    invalidation: 13938.677,
+    triggerCandle: { low: 13936.685, high: 13940.471 },
+  }), true);
+});
+
+test("a short trigger is rejected after the candle trades through invalidation", () => {
+  assert.equal(triggerCandleLeftLevel({
+    direction: "short",
+    stop: 7709.302,
+    invalidation: 7708.702,
+    triggerCandle: { low: 7706.564, high: 7712.404 },
+  }), true);
 });

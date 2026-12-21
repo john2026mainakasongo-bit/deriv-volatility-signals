@@ -20,11 +20,15 @@
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", sans-serif; }
 a { color: var(--accent); text-decoration: none; }
 .top, main, footer, .banner { width: min(1180px, calc(100% - 32px)); margin: 0 auto; }
-body.trade-mode .top, body.trade-mode main, body.trade-mode .banner, body.trade-mode footer { width: min(1600px, calc(100% - 16px)); }
-body.trade-mode .top { padding-top: 14px; }
-body.trade-mode h1 { font-size: 24px; }
+body.trade-mode { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+body.trade-mode .top, body.trade-mode main, body.trade-mode .banner, body.trade-mode footer { width: min(1600px, calc(100% - 12px)); }
+body.trade-mode .top { padding: 6px 0 4px; align-items: center; gap: 12px; }
+body.trade-mode .eyebrow { font-size: 11px; letter-spacing: 0.04em; }
+body.trade-mode h1 { font-size: 16px; margin: 0; }
 body.trade-mode .sub, body.trade-mode footer { display: none; }
-body.trade-mode .banner { padding: 8px 12px; }
+body.trade-mode .banner { margin-top: 4px; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
+body.trade-mode main { flex: 1; min-height: 0; display: flex; margin-bottom: 6px; }
+body.trade-mode #app { flex: 1; min-height: 0; display: flex; width: 100%; }
 .top { display: flex; justify-content: space-between; gap: 24px; padding: 28px 0 12px; align-items: end; }
 .eyebrow { margin: 0; color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
 h1 { margin: 4px 0; font-size: 32px; }
@@ -72,30 +76,35 @@ canvas { width: 100%; height: 340px; display: block; }
 .trade-picker select { min-width: 240px; }
 .trade-side .kv { grid-template-columns: 92px 1fr; }
 .trade-side .kv b { overflow-wrap: anywhere; }
-.trade-stage { position: relative; margin-top: 10px; }
-.trade-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 8px; }
+.trade-stage { position: relative; margin-top: 4px; flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; }
+.trade-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
+.trade-bar .tf { margin-bottom: 0; }
 .trade-picker { display: block; color: var(--muted); font-size: 12px; }
-.trade-picker select { display: block; margin-top: 4px; min-width: 240px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; }
-.ghost-btn { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.trade-picker select { display: block; min-width: 220px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+.ghost-btn { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; cursor: pointer; }
 .ghost-btn.active { border-color: var(--accent); color: var(--accent); }
-.entry-strip { display: flex; justify-content: space-between; gap: 16px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; }
-.entry-status { display: flex; flex-direction: column; gap: 4px; }
-.entry-status strong { font-size: 20px; }
-.entry-prices { display: flex; gap: 10px; }
-.entry-prices div { min-width: 132px; background: #10160e; border-radius: 10px; padding: 8px 10px; border: 1px solid var(--line); }
-.entry-prices span { display: block; color: var(--muted); font-size: 12px; }
-.entry-prices b { font-size: 20px; }
+.entry-strip { display: flex; justify-content: space-between; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 4px; }
+.entry-status { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.entry-status strong { font-size: 15px; }
+.entry-status .muted { font-size: 12px; }
+.live-price { color: var(--text); font-variant-numeric: tabular-nums; margin-left: 6px; }
+.skip-line { margin: 0; color: var(--skip); font-size: 13px; max-width: 62ch; }
+.entry-prices { display: flex; gap: 6px; }
+.entry-prices div { min-width: 118px; background: #10160e; border-radius: 8px; padding: 4px 8px; border: 1px solid var(--line); }
+.entry-prices span { display: block; color: var(--muted); font-size: 11px; }
+.entry-prices b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.entry-price { min-width: 168px; }
+.entry-price b { font-size: 14px; }
 .entry-price { border-color: #d6b15a !important; }
 .entry-price b { color: #f0d48a; }
 .stop-price b { color: #e07a5f; }
 .invalid-price b { color: #d27b6c; }
-.trade-chart-wrap { position: relative; }
-.trade-chart { height: calc(100vh - 310px); min-height: 420px; background: #0c100b; border-radius: 10px; }
+.trade-chart-wrap { position: relative; flex: 1; min-height: 220px; }
+.trade-chart { height: 100%; min-height: 220px; background: #0c100b; border-radius: 8px; }
 .trade-zone { position: absolute; left: 0; background: rgba(214, 177, 90, 0.12); pointer-events: none; z-index: 1; }
 .trade-labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .chart-label { position: absolute; transform: translateY(0); background: rgba(12, 16, 11, 0.92); border: 1px solid; border-radius: 6px; padding: 1px 6px; font-size: 12px; white-space: nowrap; }
-.trade-note { margin: 8px 0 0; }
-.trade-drawer { display: none; position: absolute; top: 56px; left: 0; width: min(340px, 92vw); max-height: calc(100vh - 160px); overflow: auto; background: #141b12; border: 1px solid var(--line); border-radius: 12px; padding: 12px; z-index: 6; }
+.trade-drawer { display: none; position: absolute; top: 42px; left: 0; width: min(340px, 92vw); max-height: calc(100% - 48px); overflow: auto; background: #141b12; border: 1px solid var(--line); border-radius: 12px; padding: 10px; z-index: 6; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .drawer-head h2 { margin: 0; font-size: 18px; }
 .trade-drawer.open { display: block; }
@@ -124,13 +133,17 @@ footer { padding: 28px 0 40px; }
   .trade-main { order: -1; display: flex; flex-direction: column; }
   .trade-symbol-list { max-height: 220px; }
   .trade-picker { display: block; }
-  .trade-chart { height: 52vh; min-height: 340px; }
-  .entry-strip { flex-direction: column; align-items: stretch; }
+  body.trade-mode .top { align-items: flex-start; }
+  body.trade-mode h1 { font-size: 15px; }
+  .trade-chart { min-height: 240px; }
+  .entry-strip { flex-direction: column; align-items: stretch; gap: 4px; }
   .entry-prices { display: grid; grid-template-columns: repeat(3, 1fr); }
-  .entry-prices div { min-width: 0; padding: 6px; }
-  .entry-prices b { font-size: 14px; }
+  .entry-prices div { min-width: 0; padding: 4px 6px; }
+  .entry-prices b { font-size: 13px; }
+  .entry-price { min-width: 0; }
+  .skip-line { max-width: none; }
   .trade-labels, .chart-label { display: none; }
-  .trade-drawer { top: 148px; width: calc(100% - 4px); max-height: 46vh; }
+  .trade-drawer { top: 78px; width: calc(100% - 4px); max-height: 46vh; }
   .trade-picker select { min-width: 0; width: 100%; }
   .trade-toolbar { flex-direction: column; }
   .cards .card, .detail-grid .panel { margin-bottom: 10px; }

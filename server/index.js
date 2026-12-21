@@ -26,12 +26,40 @@ app.get("/api/snapshot", (_req, res) => {
 
 app.get("/api/symbols/:name", (req, res) => {
   const name = decodeURIComponent(req.params.name);
+  store.watch(name);
   const detail = store.detail(name);
   if (!detail) {
     res.status(404).json({ error: "Unknown symbol" });
     return;
   }
   res.json(detail);
+});
+
+app.get("/api/stream", (req, res) => {
+  const name = String(req.query.symbol || "");
+  store.watch(name);
+  const detail = store.detail(name);
+  if (!detail) {
+    res.status(404).json({ error: "Unknown symbol" });
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+  });
+  res.write(`event: state\ndata: ${JSON.stringify(store.detail(name))}\n\n`);
+  const stop = store.onUpdate((event) => {
+    if (event.name !== name) return;
+    res.write(`event: ${event.kind}\ndata: ${JSON.stringify(event.payload)}\n\n`);
+  });
+  const heartbeat = setInterval(() => {
+    res.write(": keep-alive\n\n");
+  }, 15000);
+  res.on("close", () => {
+    clearInterval(heartbeat);
+    stop();
+  });
 });
 
 app.get("/api/alerts", (_req, res) => {
@@ -43,8 +71,10 @@ app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found. This platform is alerts only." });
 });
 
-await store.start();
+const started = store.start();
 
 app.listen(port, "0.0.0.0", () => {
   console.log(`Alerts-only dashboard listening on http://127.0.0.1:${port}`);
 });
+
+await started;

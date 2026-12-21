@@ -79,8 +79,8 @@ async function loadSnapshot() {
   setBanner(state.snapshot);
   const hash = location.hash.replace(/^#/, "") || "/";
   if ((hash === "/trade" || hash.startsWith("/trade/")) && app.dataset.mode === "trade") {
-    const symbol = hash.startsWith("/trade/") ? decodeURIComponent(hash.slice("/trade/".length)) : null;
-    return tradeView.show(state.snapshot, symbol);
+    tradeView.sync(state.snapshot);
+    return;
   }
   route();
 }
@@ -119,7 +119,7 @@ function renderOverview() {
             <tr>
               <td><a href="#/trade/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
               <td>${feedPill(row.feed)}</td>
-              <td>${num(row.price)}</td>
+              <td>${row.feed === "live" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
               <td>${row.bias || "—"}</td>
               <td>${pill(row.status)}</td>
               <td>${row.entryType || "—"}<div class="muted">${row.direction || ""}</div></td>

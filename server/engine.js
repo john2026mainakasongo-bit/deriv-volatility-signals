@@ -201,7 +201,9 @@ function planTypeA({ direction, setup, trigger, bias, price, spread }) {
 
   const buffer = stopBuffer(spread, triggerAtr);
   const invalidation = direction === "long" ? Math.min(marked.price, extreme.low) : Math.max(marked.price, extreme.high);
-  const stop = direction === "long" ? extreme.low - buffer : extreme.high + buffer;
+  const stop = direction === "long"
+    ? Math.min(extreme.low, invalidation) - buffer
+    : Math.max(extreme.high, invalidation) + buffer;
   const target =
     direction === "long"
       ? (bias.lastHigh?.price ?? pulled.impulse.price)
@@ -353,6 +355,49 @@ function stopHit(price, plan) {
   return plan.direction === "long" ? price <= plan.stop : price >= plan.stop;
 }
 
+function priceThroughInvalidation(price, plan) {
+  if (!plan || !Number.isFinite(price) || !Number.isFinite(plan.invalidation)) return false;
+  return plan.direction === "long" ? price < plan.invalidation : price > plan.invalidation;
+}
+
+export function triggerCandleLeftLevel(plan) {
+  const candle = plan?.triggerCandle;
+  if (!candle || !Number.isFinite(plan.invalidation) || !Number.isFinite(plan.stop)) return false;
+  if (plan.direction === "long") return candle.low < plan.invalidation || candle.low <= plan.stop;
+  if (plan.direction === "short") return candle.high > plan.invalidation || candle.high >= plan.stop;
+  return false;
+}
+
+export function orderPlanLevels(plan) {
+  if (!plan || !Number.isFinite(plan.stop) || !Number.isFinite(plan.invalidation)) return plan;
+  const buffer = Number.isFinite(plan.buffer) && plan.buffer > 0 ? plan.buffer : 0;
+  if (plan.direction === "long" && plan.stop >= plan.invalidation) {
+    plan.stop = plan.invalidation - (buffer || Math.abs(plan.invalidation) * 0.0001 || 0.01);
+  } else if (plan.direction === "short" && plan.stop <= plan.invalidation) {
+    plan.stop = plan.invalidation + (buffer || Math.abs(plan.invalidation) * 0.0001 || 0.01);
+  }
+  return plan;
+}
+
+export function clipEntryZone(plan) {
+  if (!plan || !Number.isFinite(plan.zoneLow) || !Number.isFinite(plan.zoneHigh)) return plan;
+  if (plan.direction === "long") {
+    const floor = Math.max(
+      Number.isFinite(plan.invalidation) ? plan.invalidation : Number.NEGATIVE_INFINITY,
+      Number.isFinite(plan.stop) ? plan.stop : Number.NEGATIVE_INFINITY,
+    );
+    plan.zoneLow = Math.max(plan.zoneLow, floor);
+  } else if (plan.direction === "short") {
+    const ceiling = Math.min(
+      Number.isFinite(plan.invalidation) ? plan.invalidation : Number.POSITIVE_INFINITY,
+      Number.isFinite(plan.stop) ? plan.stop : Number.POSITIVE_INFINITY,
+    );
+    plan.zoneHigh = Math.min(plan.zoneHigh, ceiling);
+  }
+  if (plan.entryArea) plan.entryArea = { low: plan.zoneLow, high: plan.zoneHigh };
+  return plan;
+}
+
 function expiryReached(plan, setup, nowSec) {
   if (!plan?.enteredAt) return false;
   const elapsed = setup.filter((candle) => candle.time >= plan.enteredAt).length;
@@ -391,12 +436,12 @@ export function evaluateSymbol(input) {
   const cost = spreadCheck(spread, spreadHistory);
 
   if (prior && (prior.status === "watching" || prior.status === "triggered") && prior.plan) {
-    if (setupClosedBeyond(m5, prior.plan) || (prior.status === "triggered" && stopHit(price, prior.plan))) {
-      return result("invalidated", "Setup close beyond invalidation, or price traded through the written stop.", {
+    if (setupClosedBeyond(m5, prior.plan) || priceThroughInvalidation(price, prior.plan) || stopHit(price, prior.plan)) {
+      return result("invalidated", "Price traded through invalidation or the written stop.", {
         chart,
         price,
         bias,
-        plan: prior.plan,
+        plan: orderPlanLevels({ ...prior.plan }),
         cost,
         id: prior.id,
       });
@@ -406,7 +451,7 @@ export function evaluateSymbol(input) {
         chart,
         price,
         bias,
-        plan: prior.plan,
+        plan: orderPlanLevels({ ...prior.plan }),
         cost,
         id: prior.id,
       });
@@ -434,6 +479,7 @@ export function evaluateSymbol(input) {
   if (plan.skip) {
     return result("skipped", plan.reason, { chart, price, bias, cost, plan });
   }
+  if (plan.ready) orderPlanLevels(plan);
   if (prior && (prior.status === "expired" || prior.status === "invalidated")) {
     const zone = prior.plan?.zoneLow != null && prior.plan?.zoneHigh != null
       ? price >= prior.plan.zoneLow && price <= prior.plan.zoneHigh
@@ -444,7 +490,7 @@ export function evaluateSymbol(input) {
         price,
         bias,
         cost,
-        plan: prior.plan,
+        plan: orderPlanLevels({ ...prior.plan }),
         id: prior.id,
       });
     }
@@ -452,6 +498,53 @@ export function evaluateSymbol(input) {
 
   if (!plan.ready) {
     return result("scanning", plan.reason, { chart, price, bias, cost, plan });
+  }
+
+  if (priceThroughInvalidation(price, plan)) {
+    return result("skipped", "Price is already through invalidation.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  if (stopHit(price, plan)) {
+    return result("skipped", "Price is already through the written stop.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  clipEntryZone(plan);
+  if (plan.zoneLow > plan.zoneHigh) {
+    return result("skipped", "The location zone does not stay on the valid side of invalidation.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  if (plan.triggerOk && triggerCandleLeftLevel(plan)) {
+    return result("skipped", "The trigger candle already traded through invalidation or the written stop.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  if (plan.triggerOk && (price < plan.zoneLow || price > plan.zoneHigh)) {
+    return result("skipped", "Price has already left the location zone.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
   }
 
   if (prior && (prior.status === "watching" || prior.status === "triggered") && prior.plan) {
