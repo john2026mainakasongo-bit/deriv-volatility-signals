@@ -398,6 +398,25 @@ export function clipEntryZone(plan) {
   return plan;
 }
 
+function heldTrigger(held, plan, price, spread, cost) {
+  if (!plan?.ready || !plan.triggerOk || !plan.triggerCandle) return null;
+  if (plan.direction !== held.direction || plan.type !== held.type) return null;
+  if (!cost?.pass) return null;
+  if (!Number.isFinite(held.zoneLow) || !Number.isFinite(held.zoneHigh)) return null;
+  if (price < held.zoneLow || price > held.zoneHigh) return null;
+  const close = plan.triggerCandle.close;
+  if (!Number.isFinite(close) || close < held.zoneLow || close > held.zoneHigh) return null;
+  const next = { ...held, triggerCandle: plan.triggerCandle, triggerOk: true };
+  if (triggerCandleLeftLevel(next)) return null;
+  if (!Number.isFinite(held.stop) || !Number.isFinite(held.invalidation) || !Number.isFinite(held.target)) return null;
+  const distance = Math.abs(held.target - close);
+  const buffer = Number.isFinite(held.buffer) ? held.buffer : 0;
+  if (Number.isFinite(spread) && !(distance > spread + buffer)) return null;
+  next.costDistanceOk = true;
+  next.targetDistance = distance;
+  return next;
+}
+
 function expiryReached(plan, setup, nowSec) {
   if (!plan?.enteredAt) return false;
   const elapsed = setup.filter((candle) => candle.time >= plan.enteredAt).length;
@@ -456,30 +475,66 @@ export function evaluateSymbol(input) {
         id: prior.id,
       });
     }
+    if (prior.status === "triggered") {
+      return result("triggered", prior.reason || "Closed-candle trigger passed and the checklist passed.", {
+        chart,
+        price,
+        bias,
+        plan: orderPlanLevels({ ...prior.plan }),
+        cost,
+        id: prior.id,
+      });
+    }
+  }
+
+  let plan = { ready: false, skip: false };
+  if (bias.state !== "unclear") {
+    if (bias.state === "up" || bias.state === "down") {
+      plan = planTypeA({
+        direction: bias.state === "up" ? "long" : "short",
+        setup: m5,
+        trigger: m1,
+        bias,
+        price,
+        spread,
+      });
+    } else {
+      plan = planTypeB({ setup: m5, trigger: m1, bias, price, spread });
+    }
+    if (plan.ready) orderPlanLevels(plan);
+  }
+
+  if (prior?.status === "watching" && prior.plan) {
+    const held = orderPlanLevels({ ...prior.plan });
+    const trigger = heldTrigger(held, plan, price, spread, cost);
+    if (trigger) {
+      return result("triggered", "Closed-candle trigger passed and the checklist passed.", {
+        chart,
+        price,
+        bias,
+        plan: trigger,
+        cost,
+        id: prior.id,
+      });
+    }
+    const inHeldZone = Number.isFinite(held.zoneLow) && Number.isFinite(held.zoneHigh)
+      && price >= held.zoneLow && price <= held.zoneHigh;
+    return result(
+      "watching",
+      inHeldZone
+        ? "Price is in the location zone. The trigger candle has not closed."
+        : "The written setup is still open. The trigger candle has not closed.",
+      { chart, price, bias, plan: held, cost, id: prior.id },
+    );
   }
 
   if (bias.state === "unclear") {
     return result("skipped", bias.reason, { chart, price, bias, cost });
   }
 
-  let plan;
-  if (bias.state === "up" || bias.state === "down") {
-    plan = planTypeA({
-      direction: bias.state === "up" ? "long" : "short",
-      setup: m5,
-      trigger: m1,
-      bias,
-      price,
-      spread,
-    });
-  } else {
-    plan = planTypeB({ setup: m5, trigger: m1, bias, price, spread });
-  }
-
   if (plan.skip) {
     return result("skipped", plan.reason, { chart, price, bias, cost, plan });
   }
-  if (plan.ready) orderPlanLevels(plan);
   if (prior && (prior.status === "expired" || prior.status === "invalidated")) {
     const zone = prior.plan?.zoneLow != null && prior.plan?.zoneHigh != null
       ? price >= prior.plan.zoneLow && price <= prior.plan.zoneHigh

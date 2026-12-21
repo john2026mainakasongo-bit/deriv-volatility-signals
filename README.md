@@ -22,7 +22,10 @@ npm test
 - All 25 symbol names, exact MT5-style spelling
 - Signal status: watching, triggered, expired, invalidated, skipped
 - Chart context on bias M15, setup M5, and trigger M1
-- A compact trading view where the chart is the main surface. Watching and triggered setups show entry, stop, and invalidation. Skipped symbols show the skip reason.
+- A compact trading view where the chart is the main surface. Watching and triggered setups show entry, stop, invalidation, and take profit. A dashed setup path runs from the latest candle toward the take profit. That path is a setup guide, not a forecast. Skipped symbols show the skip reason.
+- If another symbol triggers while a different chart is open, a small popup names that symbol. Clicking it opens that chart.
+- The alert log records each published setup and its later outcome: target, stop, invalidation, or expiry. The history is not a win rate.
+- A published watching setup stays open until the trigger closes, six setup candles pass, or price trades through invalidation or the written stop. Leaving the location zone does not withdraw the entry.
 - Stop and invalidation written before a triggered alert
 - Type A pullback continuation and Type B range rejection on closed candles
 - Unclear M15 bias is skipped
@@ -32,8 +35,9 @@ npm test
 No MT5 login or Deriv account credentials are configured.
 
 - **Live public feed:** names that the public Deriv Options WebSocket returns without credentials. These quotes are not a Kenya MT5 Market Watch export. Kenya account availability remains unconfirmed.
-- **Demo feed:** names absent from that public feed. The UI labels those rows as demo.
-- If a live request fails, that symbol switches to a labeled demo fallback.
+- **Deriv chart quote:** names the public options feed rejects, including Volatility 5 Index. Those prices come from TradingView’s Deriv chart symbols. The UI labels them as TradingView Deriv chart quotes, not an MT5 login.
+- **Demo feed:** used only when neither public source returns a quote. The UI labels those rows as demo.
+- If a live or chart request fails, that symbol switches to a labeled demo fallback.
 
 The classic host `ws.derivws.com` is not used. From the build environment it returned HTTP 530.
 

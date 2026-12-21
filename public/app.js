@@ -59,24 +59,26 @@ function pill(status) {
 }
 
 function feedPill(feed) {
-  const label = feed === "live" ? "live public feed" : feed === "demo-fallback" ? "demo fallback" : "demo feed";
+  const label = feed === "live" ? "live public feed" : feed === "chart" ? "Deriv chart quote" : feed === "demo-fallback" ? "demo fallback" : "demo feed";
   return `<span class="pill ${feed}">${label}</span>`;
 }
 
 function setBanner(snapshot) {
   const live = snapshot.feedSummary.liveCount;
+  const chart = snapshot.feedSummary.chartCount || 0;
   const demo = snapshot.feedSummary.demoCount;
   banner.hidden = false;
   const onTrade = (location.hash || "").includes("/trade");
   banner.innerHTML = onTrade
-    ? `<strong>${live} live</strong> · <strong>${demo} demo</strong> · Live prices are not a Kenya MT5 login. Alerts only.`
-    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${demo} symbols use a labeled demo feed because those names are not on the public feed available here and no MT5 credentials are configured. Live prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
+    ? `<strong>${live} live</strong> · <strong>${chart} Deriv chart quotes</strong> · <strong>${demo} demo</strong> · These prices are not a Kenya MT5 login. Alerts only.`
+    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${chart} symbols use TradingView quotes for the Deriv chart, because the public options feed does not list those names. ${demo} symbols use a labeled demo feed. These prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
 }
 
 async function loadSnapshot() {
   const res = await fetch("/api/snapshot");
   state.snapshot = await res.json();
   setBanner(state.snapshot);
+  noteTriggers(state.snapshot);
   const hash = location.hash.replace(/^#/, "") || "/";
   if ((hash === "/trade" || hash.startsWith("/trade/")) && app.dataset.mode === "trade") {
     tradeView.sync(state.snapshot);
@@ -119,7 +121,7 @@ function renderOverview() {
             <tr>
               <td><a href="#/trade/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
               <td>${feedPill(row.feed)}</td>
-              <td>${row.feed === "live" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
+              <td>${row.feed === "live" || row.feed === "chart" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
               <td>${row.bias || "—"}</td>
               <td>${pill(row.status)}</td>
               <td>${row.entryType || "—"}<div class="muted">${row.direction || ""}</div></td>
@@ -268,9 +270,44 @@ function drawChart(detail, tf) {
   }
 }
 
+function noteTriggers(snapshot) {
+  const triggered = snapshot.symbols.filter((row) => row.status === "triggered").map((row) => row.name);
+  if (!state.seenTriggered) {
+    state.seenTriggered = new Set(triggered);
+    return;
+  }
+  const hash = location.hash.replace(/^#/, "") || "/";
+  const onTrade = hash === "/trade" || hash.startsWith("/trade/");
+  const openSymbol = tradeView.currentSymbol?.() || (hash.startsWith("/trade/") ? decodeURIComponent(hash.slice("/trade/".length)) : null);
+  for (const name of triggered) {
+    if (state.seenTriggered.has(name)) continue;
+    if (onTrade && openSymbol && name !== openSymbol) showTriggerPopup(name);
+  }
+  state.seenTriggered = new Set(triggered);
+}
+
+function showTriggerPopup(name) {
+  const host = document.getElementById("trigger-popup");
+  if (!host) return;
+  host.hidden = false;
+  host.innerHTML = `
+    <button type="button" class="trigger-popup-open" data-symbol="${encodeURIComponent(name)}">${name} triggered</button>
+    <button type="button" class="trigger-popup-close" aria-label="Dismiss">Close</button>
+  `;
+  host.querySelector(".trigger-popup-open")?.addEventListener("click", () => {
+    host.hidden = true;
+    location.hash = `#/trade/${encodeURIComponent(name)}`;
+  });
+  host.querySelector(".trigger-popup-close")?.addEventListener("click", () => {
+    host.hidden = true;
+  });
+}
+
 function renderAlerts() {
   const snap = state.snapshot;
   if (!snap) return;
+  const outcomes = snap.outcomes || [];
+  const openSetups = snap.openSetups || [];
   app.innerHTML = `
     <section class="panel">
       <h2>Alert log</h2>
@@ -287,6 +324,44 @@ function renderAlerts() {
               <td class="muted">${alert.reason}</td>
             </tr>
           `).join("") || `<tr><td colspan="5" class="muted">No alert-state changes yet.</td></tr>`}
+        </tbody>
+      </table>
+    </section>
+    <section class="panel">
+      <h2>Setup outcome history</h2>
+      <p class="muted">Each published setup is kept with the price level that finished it: target, stop, invalidation, or expiry. This is a record of later price. It is not a forecast and not a win rate.</p>
+      <h3>Still open</h3>
+      <table>
+        <thead><tr><th>Opened</th><th>Symbol</th><th>Direction</th><th>Status</th><th>Entry</th><th>Stop</th><th>Take profit</th></tr></thead>
+        <tbody>
+          ${openSetups.map((row) => `
+            <tr>
+              <td>${fmtTime(row.openedAt)}</td>
+              <td><a href="#/trade/${encodeURIComponent(row.symbol)}">${row.symbol}</a></td>
+              <td>${row.direction || "—"}</td>
+              <td>${pill(row.status)}</td>
+              <td>${num(row.entry)}</td>
+              <td>${num(row.stop)}</td>
+              <td>${num(row.target)}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="7" class="muted">No published setup is still open.</td></tr>`}
+        </tbody>
+      </table>
+      <h3>Finished</h3>
+      <table>
+        <thead><tr><th>Closed</th><th>Symbol</th><th>Direction</th><th>Outcome</th><th>Entry</th><th>Close price</th><th>Feed</th></tr></thead>
+        <tbody>
+          ${outcomes.map((row) => `
+            <tr>
+              <td>${fmtTime(row.closedAt)}</td>
+              <td><a href="#/trade/${encodeURIComponent(row.symbol)}">${row.symbol}</a></td>
+              <td>${row.direction || "—"}</td>
+              <td>${row.outcome}</td>
+              <td>${num(row.entry)}</td>
+              <td>${num(row.closePrice)}</td>
+              <td>${feedPill(row.feed)}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="7" class="muted">No setup has finished yet.</td></tr>`}
         </tbody>
       </table>
     </section>
@@ -307,6 +382,8 @@ function renderRules() {
         <li>Watching, triggered, expired, invalidated, and skipped are the alert states.</li>
         <li>No session or news filter is applied to these 24/7 synthetic names.</li>
         <li>This platform never places, modifies, or closes orders.</li>
+        <li>The dashed setup path is a setup guide toward the written take profit. It is not a forecast of the next move.</li>
+        <li>Published setups are recorded with the later outcome: target, stop, invalidation, or expiry. That history does not claim a win rate.</li>
       </ul>
       <p class="muted">Educational rules only. Not financial advice. No win rate or profit claim.</p>
     </section>
