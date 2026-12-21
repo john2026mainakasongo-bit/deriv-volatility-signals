@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atr, classifyBias, evaluateSymbol, findSwings } from "../server/engine.js";
+import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings } from "../server/engine.js";
 import { closedCandles } from "../server/candles.js";
 
 function c(time, open, high, low, close) {
@@ -174,4 +174,34 @@ test("watching setup is invalidated when price trades through the written stop",
   });
   assert.equal(result.status, "invalidated");
   assert.equal(result.plan.stop, 99);
+});
+
+test("long entry zone stays above the stop and invalidation", () => {
+  const plan = clipEntryZone({
+    direction: "long",
+    zoneLow: 626.8084,
+    zoneHigh: 629.6322,
+    stop: 628.1226,
+    invalidation: 628.2203,
+    entryArea: { low: 626.8084, high: 629.6322 },
+  });
+  assert.equal(plan.zoneLow, 628.2203);
+  assert.equal(plan.zoneHigh, 629.6322);
+  assert.ok(plan.zoneLow > plan.stop);
+  assert.ok(plan.zoneLow >= plan.invalidation);
+});
+
+test("short entry zone stays below the stop and invalidation", () => {
+  const plan = clipEntryZone({
+    direction: "short",
+    zoneLow: 7703.11,
+    zoneHigh: 7709.93,
+    stop: 7709.30,
+    invalidation: 7708.70,
+    entryArea: { low: 7703.11, high: 7709.93 },
+  });
+  assert.equal(plan.zoneHigh, 7708.70);
+  assert.equal(plan.zoneLow, 7703.11);
+  assert.ok(plan.zoneHigh < plan.stop);
+  assert.ok(plan.zoneHigh <= plan.invalidation);
 });

@@ -353,6 +353,25 @@ function stopHit(price, plan) {
   return plan.direction === "long" ? price <= plan.stop : price >= plan.stop;
 }
 
+export function clipEntryZone(plan) {
+  if (!plan || !Number.isFinite(plan.zoneLow) || !Number.isFinite(plan.zoneHigh)) return plan;
+  if (plan.direction === "long") {
+    const floor = Math.max(
+      Number.isFinite(plan.invalidation) ? plan.invalidation : Number.NEGATIVE_INFINITY,
+      Number.isFinite(plan.stop) ? plan.stop : Number.NEGATIVE_INFINITY,
+    );
+    plan.zoneLow = Math.max(plan.zoneLow, floor);
+  } else if (plan.direction === "short") {
+    const ceiling = Math.min(
+      Number.isFinite(plan.invalidation) ? plan.invalidation : Number.POSITIVE_INFINITY,
+      Number.isFinite(plan.stop) ? plan.stop : Number.POSITIVE_INFINITY,
+    );
+    plan.zoneHigh = Math.min(plan.zoneHigh, ceiling);
+  }
+  if (plan.entryArea) plan.entryArea = { low: plan.zoneLow, high: plan.zoneHigh };
+  return plan;
+}
+
 function expiryReached(plan, setup, nowSec) {
   if (!plan?.enteredAt) return false;
   const elapsed = setup.filter((candle) => candle.time >= plan.enteredAt).length;
@@ -452,6 +471,26 @@ export function evaluateSymbol(input) {
 
   if (!plan.ready) {
     return result("scanning", plan.reason, { chart, price, bias, cost, plan });
+  }
+
+  clipEntryZone(plan);
+  if (plan.zoneLow > plan.zoneHigh) {
+    return result("skipped", "The location zone does not stay on the valid side of invalidation.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  if (stopHit(price, plan)) {
+    return result("skipped", "Price is already through the written stop.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
   }
 
   if (prior && (prior.status === "watching" || prior.status === "triggered") && prior.plan) {
