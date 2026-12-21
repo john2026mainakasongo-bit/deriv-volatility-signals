@@ -136,3 +136,84 @@ test("records keep a snapshot for a symbol and a strategy", () => {
   assert.ok(symbolRows[0].snapshot.timeframes.length);
   assert.equal(book.snapshot().strategies["type-a"][0].symbol, "Volatility 75 Index");
 });
+
+test("an invalidated record keeps the later outcome on the symbol and the strategy", () => {
+  const book = new RecordBook({ persist: false });
+  const base = {
+    strategy: "type-a",
+    updatedAt: Date.now(),
+    reasons: ["Price traded through invalidation or the written stop."],
+    agreement: { state: "conflict" },
+    trap: { kind: "wick-rejection" },
+    followThrough: { state: "none" },
+    engine: "deterministic rules engine",
+    price: 100,
+    timeframes: [{ id: "m15", state: "up" }],
+    traps: [{ kind: "wick-rejection" }],
+    notes: [],
+  };
+  book.remember({
+    symbol: "Volatility 25 (1s) Index",
+    analysis: { ...base, decision: "watching" },
+    evaluation: { status: "watching" },
+  });
+  book.markOutcome("Volatility 25 (1s) Index", "invalidation");
+  book.remember({
+    symbol: "Volatility 25 (1s) Index",
+    analysis: { ...base, decision: "invalidated", updatedAt: Date.now() + 1 },
+    evaluation: { status: "invalidated" },
+    outcome: "invalidation",
+  });
+  const symbolRows = book.forSymbol("Volatility 25 (1s) Index");
+  assert.equal(symbolRows[0].decision, "invalidated");
+  assert.equal(symbolRows[0].outcome, "invalidation");
+  assert.equal(book.snapshot().strategies["type-a"][0].outcome, "invalidation");
+});
+
+test("expiry, stop, and target are stored when the setup finishes", () => {
+  const book = new RecordBook({ persist: false });
+  const analysis = {
+    strategy: "type-a",
+    updatedAt: Date.now(),
+    decision: "triggered",
+    reasons: ["Closed-candle trigger passed and the checklist passed."],
+    agreement: { state: "partial" },
+    trap: null,
+    followThrough: { state: "holding" },
+    engine: "deterministic rules engine",
+    price: 100,
+    timeframes: [{ id: "m5", state: "up" }],
+    traps: [],
+    notes: [],
+  };
+  book.remember({ symbol: "Volatility 75 Index", analysis, evaluation: { status: "triggered" } });
+  book.markOutcome("Volatility 75 Index", "target");
+  book.remember({
+    symbol: "Volatility 75 Index",
+    analysis: { ...analysis, updatedAt: Date.now() + 1 },
+    evaluation: { status: "triggered" },
+  });
+  assert.equal(book.forSymbol("Volatility 75 Index")[0].outcome, "target");
+
+  book.remember({
+    symbol: "Volatility 50 Index",
+    analysis: { ...analysis, decision: "watching" },
+    evaluation: { status: "watching" },
+  });
+  book.remember({
+    symbol: "Volatility 50 Index",
+    analysis: { ...analysis, decision: "expired", updatedAt: Date.now() + 2 },
+    evaluation: { status: "expired" },
+    outcome: "expiry",
+  });
+  assert.equal(book.forSymbol("Volatility 50 Index")[0].outcome, "expiry");
+
+  book.remember({
+    symbol: "Volatility 25 Index",
+    analysis: { ...analysis, decision: "invalidated" },
+    evaluation: { status: "invalidated" },
+    outcome: "stop",
+  });
+  assert.equal(book.forSymbol("Volatility 25 Index")[0].outcome, "stop");
+  assert.equal(book.snapshot().strategies["type-a"].find((row) => row.symbol === "Volatility 25 Index").outcome, "stop");
+});

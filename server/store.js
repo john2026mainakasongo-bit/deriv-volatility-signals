@@ -570,11 +570,12 @@ export class SignalStore {
         state.signal.statusNote = "weak follow-through";
       }
 
-      this.#recordSetup(state, evaluation, feed);
+      const outcome = this.#recordSetup(state, evaluation, feed);
       this.records.remember({
         symbol: state.symbol.name,
         analysis,
         evaluation,
+        outcome,
       });
       if (previousStatus !== evaluation.status && ["watching", "triggered", "expired", "invalidated", "skipped"].includes(evaluation.status)) {
         this.alerts.unshift({
@@ -726,6 +727,7 @@ export class SignalStore {
       }
     }
 
+    let closed = null;
     for (const [setupId, record] of this.openSetups) {
       if (record.symbol !== state.symbol.name) continue;
       const candle = state.series.m1.at(-1);
@@ -745,7 +747,22 @@ export class SignalStore {
       this.outcomes = this.outcomes.slice(0, 200);
       this.records.markOutcome(state.symbol.name, outcome);
       this.openSetups.delete(setupId);
+      closed = outcome;
     }
+    if (!closed && (evaluation.status === "invalidated" || evaluation.status === "expired")) {
+      const candle = state.series.m1.at(-1);
+      const plan = evaluation.plan || state.prior?.plan;
+      if (evaluation.status === "expired") closed = "expiry";
+      else if (plan) {
+        closed = setupOutcome(
+          { direction: plan.direction, stop: plan.stop, invalidation: plan.invalidation, target: plan.target },
+          state.price,
+          candle,
+        ) || "invalidation";
+      } else closed = "invalidation";
+      this.records.markOutcome(state.symbol.name, closed);
+    }
+    return closed;
   }
 
   detail(name) {
