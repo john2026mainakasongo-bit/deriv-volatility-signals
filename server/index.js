@@ -71,6 +71,30 @@ app.get("/api/outcomes", (_req, res) => {
   res.json({ outcomes: snap.outcomes, openSetups: snap.openSetups });
 });
 
+app.get("/api/records", (_req, res) => {
+  res.json(store.recordsView());
+});
+
+app.get("/api/analysis", (_req, res) => {
+  const snap = store.snapshot();
+  res.json({
+    engine: snap.analysisEngine,
+    model: null,
+    note: snap.analysisNote,
+    cycles: snap.analysisCycles,
+    lastAnalysisAt: snap.lastAnalysisAt,
+    symbols: snap.symbols.map((row) => ({
+      name: row.name,
+      status: row.status,
+      agreement: row.agreement,
+      trap: row.trap,
+      followThrough: row.followThrough,
+      strategy: row.strategy,
+      analysisUpdatedAt: row.analysisUpdatedAt,
+    })),
+  });
+});
+
 // Alerts only. No route places, modifies, or closes an order.
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found. This platform is alerts only." });

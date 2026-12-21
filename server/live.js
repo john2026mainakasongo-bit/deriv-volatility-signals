@@ -1,7 +1,8 @@
 import WebSocket from "ws";
 import { LIVE_FEED_URL } from "./symbols.js";
+import { granularityMap } from "./timeframes.js";
 
-const GRANULARITY = { m1: 60, m5: 300, m15: 900 };
+const GRANULARITY = granularityMap();
 
 export class LiveFeed {
   constructor() {

@@ -70,8 +70,8 @@ function setBanner(snapshot) {
   banner.hidden = false;
   const onTrade = (location.hash || "").includes("/trade");
   banner.innerHTML = onTrade
-    ? `<strong>${live} live</strong> · <strong>${chart} Deriv chart quotes</strong> · <strong>${demo} demo</strong> · These prices are not a Kenya MT5 login. Alerts only.`
-    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${chart} symbols use TradingView quotes for the Deriv chart, because the public options feed does not list those names. ${demo} symbols use a labeled demo feed. These prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
+    ? `<strong>${live} live</strong> · <strong>${chart} Deriv chart quotes</strong> · <strong>${demo} demo</strong> · Rules engine cycle ${snapshot.analysisCycles || 0} · These prices are not a Kenya MT5 login. Alerts only. Educational, not financial advice, not a forecast.`
+    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${chart} symbols use TradingView quotes for the Deriv chart, because the public options feed does not list those names. ${demo} symbols use a labeled demo feed. These prices are not a Kenya MT5 login. ${snapshot.analysisNote || ""} ${snapshot.kenyaNote}`;
 }
 
 async function loadSnapshot() {
@@ -122,10 +122,10 @@ function renderOverview() {
               <td><a href="#/trade/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
               <td>${feedPill(row.feed)}</td>
               <td>${row.feed === "live" || row.feed === "chart" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
-              <td>${row.bias || "—"}</td>
-              <td>${pill(row.status)}</td>
+              <td>${row.bias || "—"}<div class="muted">TF ${row.agreement || "—"}</div></td>
+              <td>${pill(row.status)}${row.followThrough === "weak" ? `<div class="muted">weak follow-through</div>` : ""}</td>
               <td>${row.entryType || "—"}<div class="muted">${row.direction || ""}</div></td>
-              <td class="muted">${row.reason || ""}</td>
+              <td class="muted">${row.trap ? `Fake move: ${row.trap}. ` : ""}${row.reason || ""}</td>
             </tr>
           `).join("")}
         </tbody>
@@ -311,7 +311,7 @@ function renderAlerts() {
   app.innerHTML = `
     <section class="panel">
       <h2>Alert log</h2>
-      <p class="muted">State changes only. Watching means price entered a location zone. Triggered means the closed-candle rule and checklist passed. Nothing here sends an order.</p>
+        <p class="muted">State changes only. Watching means price entered a location zone. Triggered means the closed-candle rule and checklist passed. Nothing here sends an order. Continuous analysis is a deterministic rules engine.</p>
       <table>
         <thead><tr><th>Time</th><th>Symbol</th><th>Status</th><th>Feed</th><th>Reason</th></tr></thead>
         <tbody>
@@ -365,6 +365,45 @@ function renderAlerts() {
         </tbody>
       </table>
     </section>
+    <section class="panel">
+      <h2>Stored analysis records</h2>
+      <p class="muted">Each symbol and each strategy keeps the latest analysis snapshot, the decision, the reasons, and the later outcome. This is a record of closed-candle rules. It is not a forecast and not a win rate.</p>
+      <h3>By symbol</h3>
+      <table>
+        <thead><tr><th>Updated</th><th>Symbol</th><th>Decision</th><th>Strategy</th><th>Agreement</th><th>Trap</th><th>Outcome</th><th>Reason</th></tr></thead>
+        <tbody>
+          ${Object.entries(snap.records?.symbols || {}).flatMap(([name, rows]) => (rows || []).slice(0, 1).map((row) => `
+            <tr>
+              <td>${fmtTime(row.updatedAt)}</td>
+              <td><a href="#/trade/${encodeURIComponent(name)}">${name}</a></td>
+              <td>${pill(row.decision)}</td>
+              <td>${row.strategy || "—"}</td>
+              <td>${row.agreement || "—"}</td>
+              <td>${row.trap || "—"}</td>
+              <td>${row.outcome || "open"}</td>
+              <td class="muted">${(row.reasons || [])[0] || ""}</td>
+            </tr>
+          `)).join("") || `<tr><td colspan="8" class="muted">No symbol records yet.</td></tr>`}
+        </tbody>
+      </table>
+      <h3>By strategy</h3>
+      <table>
+        <thead><tr><th>Updated</th><th>Strategy</th><th>Symbol</th><th>Decision</th><th>Follow-through</th><th>Outcome</th><th>Reason</th></tr></thead>
+        <tbody>
+          ${["type-a", "type-b", "structure"].flatMap((strategy) => (snap.records?.strategies?.[strategy] || []).slice(0, 6).map((row) => `
+            <tr>
+              <td>${fmtTime(row.updatedAt)}</td>
+              <td>${strategy}</td>
+              <td><a href="#/trade/${encodeURIComponent(row.symbol)}">${row.symbol}</a></td>
+              <td>${pill(row.decision)}</td>
+              <td>${row.followThrough || "—"}</td>
+              <td>${row.outcome || "open"}</td>
+              <td class="muted">${(row.reasons || [])[0] || ""}</td>
+            </tr>
+          `)).join("") || `<tr><td colspan="7" class="muted">No strategy records yet.</td></tr>`}
+        </tbody>
+      </table>
+    </section>
   `;
 }
 
@@ -384,8 +423,13 @@ function renderRules() {
         <li>This platform never places, modifies, or closes orders.</li>
         <li>The dashed setup path is a setup guide toward the written take profit. It is not a forecast of the next move.</li>
         <li>Published setups are recorded with the later outcome: target, stop, invalidation, or expiry. That history does not claim a win rate.</li>
+        <li>Continuous analysis runs on every symbol, including when no chart is open. It reads M1, M2, M3, M5, M10, M15, M30, H1, H2, H4, H8, and D1, and shows where those timeframes agree or conflict.</li>
+        <li>Fake-move flags cover a failed break, a wick rejection, a reverse through the idea, and a setup that looked valid and then failed. A flag does not loosen the entry checklist.</li>
+        <li>After a published entry, weak follow-through is marked on the chart and in the setup status. The alert stays triggered until invalidation or the written stop.</li>
+        <li>Watching stays watching until the trigger closes, timeout, invalidation, or the written stop.</li>
+        <li>No external model key is configured. Analysis is a deterministic rules engine. No machine-learning model was trained.</li>
       </ul>
-      <p class="muted">Educational rules only. Not financial advice. No win rate or profit claim.</p>
+      <p class="muted">Educational rules only. Not financial advice. Not a forecast. No win rate or profit claim.</p>
     </section>
   `;
 }

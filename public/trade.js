@@ -1,4 +1,25 @@
-const TF_LABEL = { m15: "Bias M15", m5: "Setup M5", m1: "Trigger M1" };
+const TF_LABEL = {
+  m1: "M1",
+  m2: "M2",
+  m3: "M3",
+  m5: "M5",
+  m10: "M10",
+  m15: "M15",
+  m30: "M30",
+  h1: "H1",
+  h2: "H2",
+  h4: "H4",
+  h8: "H8",
+  d1: "D1",
+};
+const TF_SECONDS = {
+  m1: 60, m2: 120, m3: 180, m5: 300, m10: 600, m15: 900, m30: 1800, h1: 3600, h2: 7200, h4: 14400, h8: 28800, d1: 86400,
+};
+const CORE_TF = [
+  ["m15", "Bias M15"],
+  ["m5", "Setup M5"],
+  ["m1", "Trigger M1"],
+];
 const ACTIVE = ["watching", "triggered", "expired", "invalidated"];
 
 export function createTradeView(root, helpers) {
@@ -72,7 +93,7 @@ export function createTradeView(root, helpers) {
       layout: { background: { color: "#0c100b" }, textColor: "#c5d0bc" },
       grid: { vertLines: { color: "#172014" }, horzLines: { color: "#172014" } },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: "#31402c", scaleMargins: { top: 0.08, bottom: 0.06 } },
+      rightPriceScale: { borderColor: "#31402c", scaleMargins: { top: 0.12, bottom: 0.1 } },
       timeScale: { borderColor: "#31402c", timeVisible: true, secondsVisible: false, barSpacing: 9, rightOffset: 18 },
     });
     view.series = view.chart.addSeries(CandlestickSeries, {
@@ -105,7 +126,7 @@ export function createTradeView(root, helpers) {
   }
 
   function candleTimeFor(candles, swingTime, tf) {
-    const step = tf === "m15" ? 900 : tf === "m5" ? 300 : 60;
+    const step = TF_SECONDS[tf] || 60;
     const bucket = Math.floor(swingTime / step) * step;
     return candles.some((candle) => candle.time === bucket) ? bucket : null;
   }
@@ -142,7 +163,7 @@ export function createTradeView(root, helpers) {
       if (note) note.hidden = true;
       return;
     }
-    const step = view.tf === "m15" ? 900 : view.tf === "m5" ? 300 : 60;
+    const step = TF_SECONDS[view.tf] || 60;
     const endTime = last.time + step * 10;
     view.pathSeries.setData([
       { time: last.time, value: last.close },
@@ -206,6 +227,34 @@ export function createTradeView(root, helpers) {
         text: "ENTRY",
       });
     }
+    const analysis = detail.analysis || detail.signal?.analysis;
+    const trap = analysis?.trap;
+    if (trap?.time) {
+      const time = candleTimeFor(candles, trap.time, view.tf);
+      if (time) {
+        markers.push({
+          time,
+          position: trap.side === "down" ? "belowBar" : "aboveBar",
+          color: "#e0a15a",
+          shape: "circle",
+          text: "FAKE",
+        });
+      }
+    }
+    if (detail.status === "triggered" && analysis?.followThrough?.state === "weak") {
+      const time = analysis.followThrough.time
+        ? candleTimeFor(candles, analysis.followThrough.time, view.tf)
+        : candles.at(-1)?.time;
+      if (time) {
+        markers.push({
+          time,
+          position: plan.direction === "short" ? "belowBar" : "aboveBar",
+          color: "#d27b6c",
+          shape: "square",
+          text: "WEAK",
+        });
+      }
+    }
     markers.sort((a, b) => a.time - b.time);
     view.markers.setMarkers(markers);
     requestAnimationFrame(() => placeLabels());
@@ -215,7 +264,10 @@ export function createTradeView(root, helpers) {
     ensureChart();
     if (!view.series) return;
     const candles = candlesOf(detail);
-    if (!candles.length) return;
+    if (!candles.length) {
+      renderAnalysis(detail);
+      return;
+    }
 
     const fitKey = `${detail.name}:${view.tf}`;
     const previousRange = view.chart.timeScale().getVisibleLogicalRange();
@@ -227,7 +279,7 @@ export function createTradeView(root, helpers) {
     drawMarks(detail, candles);
 
     if (view.fittedKey !== fitKey) {
-      const visible = view.tf === "m1" ? 64 : view.tf === "m5" ? 48 : 36;
+      const visible = (TF_SECONDS[view.tf] || 60) <= 60 ? 64 : (TF_SECONDS[view.tf] || 300) <= 300 ? 48 : 36;
       const last = candles.length - 1;
       view.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, last - visible), to: last + 18 });
       view.fittedKey = fitKey;
@@ -247,11 +299,13 @@ export function createTradeView(root, helpers) {
       view.detail.signal.status = tick.status;
       view.detail.signal.reason = tick.reason;
       view.detail.signal.price = tick.price;
+      if (tick.analysis) view.detail.signal.analysis = tick.analysis;
     }
+    if (tick.analysis) view.detail.analysis = tick.analysis;
     if (tick.seriesRevision !== view.detail.seriesRevision) {
       view.detail.seriesRevision = tick.seriesRevision;
     }
-    for (const tf of ["m1", "m5", "m15"]) {
+    for (const tf of Object.keys(TF_SECONDS)) {
       const last = tick.last?.[tf];
       const rows = view.detail.series?.[tf];
       if (!last || !rows) continue;
@@ -385,13 +439,18 @@ export function createTradeView(root, helpers) {
             </select>
           </label>
           <div class="tf">
-            ${Object.entries(TF_LABEL).map(([tf, label]) => `<button data-tf="${tf}" class="${view.tf === tf ? "active" : ""}">${label}</button>`).join("")}
+            ${CORE_TF.map(([tf, label]) => `<button data-tf="${tf}" class="${view.tf === tf ? "active" : ""}">${label}</button>`).join("")}
+            <select id="trade-tf-more" aria-label="Other timeframes">
+              <option value="">More TF</option>
+              ${Object.entries(TF_LABEL).filter(([tf]) => !["m1", "m5", "m15"].includes(tf)).map(([tf, label]) => `<option value="${tf}" ${view.tf === tf ? "selected" : ""}>${label}</option>`).join("")}
+            </select>
           </div>
           <button type="button" id="toggle-symbols" class="ghost-btn">Symbols</button>
           <button type="button" id="toggle-details" class="ghost-btn">Details</button>
           <button type="button" id="toggle-swings" class="ghost-btn ${view.showSwings ? "active" : ""}">Swings</button>
         </div>
         <div class="entry-strip" id="entry-strip"></div>
+        <div class="analysis-rail" id="analysis-rail"></div>
         <div class="trade-chart-wrap">
           <div id="trade-zone" class="trade-zone" hidden></div>
           <div id="trade-chart" class="trade-chart"></div>
@@ -425,6 +484,8 @@ export function createTradeView(root, helpers) {
     });
     root.querySelectorAll("[data-symbol]").forEach((button) => {
       button.addEventListener("click", () => {
+        view.symbolsOpen = false;
+        root.querySelector("#symbol-drawer")?.classList.remove("open");
         location.hash = `#/trade/${button.dataset.symbol}`;
       });
     });
@@ -432,11 +493,22 @@ export function createTradeView(root, helpers) {
       button.addEventListener("click", () => {
         view.tf = button.dataset.tf;
         root.querySelectorAll("[data-tf]").forEach((item) => item.classList.toggle("active", item.dataset.tf === view.tf));
+        const more = root.querySelector("#trade-tf-more");
+        if (more) more.value = ["m1", "m5", "m15"].includes(view.tf) ? "" : view.tf;
         if (view.detail) {
           renderEntry(view.detail);
           paint(view.detail, { resetRange: true });
         }
       });
+    });
+    root.querySelector("#trade-tf-more")?.addEventListener("change", (event) => {
+      if (!event.target.value) return;
+      view.tf = event.target.value;
+      root.querySelectorAll("[data-tf]").forEach((item) => item.classList.toggle("active", item.dataset.tf === view.tf));
+      if (view.detail) {
+        renderEntry(view.detail);
+        paint(view.detail, { resetRange: true });
+      }
     });
     root.querySelector("#toggle-symbols")?.addEventListener("click", () => {
       view.symbolsOpen = !view.symbolsOpen;
@@ -464,14 +536,44 @@ export function createTradeView(root, helpers) {
     });
   }
 
+  function renderAnalysis(detail) {
+    const rail = root.querySelector("#analysis-rail");
+    if (!rail) return;
+    const analysis = detail.analysis || detail.signal?.analysis;
+    if (!analysis) {
+      rail.innerHTML = `<span class="muted">Continuous rules engine starting…</span>`;
+      return;
+    }
+    const chips = (analysis.timeframes || []).map((item) => {
+      const mark = item.state === "up" ? "↑" : item.state === "down" ? "↓" : item.state === "range" ? "↔" : item.state === "insufficient" ? "·" : "~";
+      const klass = analysis.agreement?.conflict?.includes(item.id) ? "conflict" : analysis.agreement?.agree?.includes(item.id) ? "agree" : "mixed";
+      return `<span class="tf-chip ${klass}" title="${item.reason || ""}">${item.label}${mark}</span>`;
+    }).join("");
+    const trap = analysis.trap ? `<span class="flag fake">Fake move: ${analysis.trap.kind.replaceAll("-", " ")}</span>` : `<span class="muted">No fake-move flag</span>`;
+    const follow = analysis.followThrough?.state === "weak"
+      ? `<span class="flag weak">Weak follow-through</span>`
+      : analysis.followThrough?.state && analysis.followThrough.state !== "none"
+        ? `<span class="muted">Follow-through: ${analysis.followThrough.state}</span>`
+        : "";
+    const updated = analysis.updatedAt ? new Date(analysis.updatedAt).toISOString().slice(11, 19) : "—";
+    rail.innerHTML = `
+      <span class="engine-label">Rules engine · ${analysis.agreement?.state || "—"} · ${updated}Z</span>
+      <span class="tf-chips">${chips}</span>
+      ${trap}
+      ${follow}
+    `;
+  }
+
   function renderEntry(detail) {
     const strip = root.querySelector("#entry-strip");
     const setupEl = root.querySelector("#trade-setup");
     const signal = detail.signal || {};
+    const analysis = detail.analysis || signal.analysis;
     const active = ACTIVE.includes(detail.status);
     const entry = active ? entryOf(detail) : { price: null, kind: "Entry", time: null };
     const plan = active ? (detail.plan || {}) : {};
     const loading = detail.loaded === false;
+    const followNote = detail.status === "triggered" && analysis?.followThrough?.state === "weak" ? " · weak follow-through" : "";
     if (strip) {
       const prices = active ? `
         <div class="entry-prices">
@@ -485,12 +587,14 @@ export function createTradeView(root, helpers) {
         <div class="entry-status">
           <strong id="trade-title">${detail.name}</strong>
           <span>${helpers.pill(detail.status)} ${helpers.feedPill(detail.feed)} <b class="live-price">${helpers.num(detail.price)}</b>${detail.feed === "live" ? "" : detail.feed === "chart" ? ` <span class="muted">TradingView Deriv chart quote, not an MT5 login</span>` : ` <span class="muted">demo price, not a Deriv quote</span>`}</span>
-          <span class="muted">${TF_LABEL[view.tf]}${signal.direction ? ` · ${signal.direction}` : ""} · price-rule event</span>
+          <span class="muted">${TF_LABEL[view.tf]}${signal.direction ? ` · ${signal.direction}` : ""} · price-rule event${followNote}</span>
         </div>
         ${prices}
       `;
     }
+    renderAnalysis(detail);
     if (setupEl) {
+      const records = detail.records || [];
       setupEl.innerHTML = `
         <h2>Setup details</h2>
         <p>${signal.triggerRule || detail.reason || signal.reason || "No entry rule is active."}</p>
@@ -500,9 +604,20 @@ export function createTradeView(root, helpers) {
           <span>Price</span><b>${helpers.num(detail.price)}</b>
           <span>Zone</span><b>${Number.isFinite(plan.zoneLow) ? `${helpers.num(plan.zoneLow)} – ${helpers.num(plan.zoneHigh)}` : "—"}</b>
           <span>Target</span><b>${helpers.num(plan.target)}</b>
+          <span>TF agreement</span><b>${analysis?.agreement?.state || "—"}</b>
+          <span>Strategy</span><b>${analysis?.strategy || "—"}</b>
+          <span>Follow-through</span><b>${analysis?.followThrough?.state || "—"}</b>
         </div>
+        <p class="muted">${analysis?.agreement?.reason || ""}</p>
+        <p class="muted">${analysis?.trap?.reason || "No fake-move flag on this snapshot."}</p>
+        <p class="muted">${analysis?.followThrough?.reason || ""}</p>
+        <p class="muted">${(analysis?.notes || []).slice(0, 3).map((note) => note.text).join(" ")}</p>
+        <h3>Stored records</h3>
+        <ul class="record-list">
+          ${records.map((row) => `<li><b>${row.decision}</b> · ${row.strategy} · ${row.agreement || "—"} · ${row.trap || "no trap"} · ${row.outcome || "open"}<div class="muted">${(row.reasons || [])[0] || ""}</div></li>`).join("") || `<li class="muted">No stored record yet.</li>`}
+        </ul>
         <p class="muted">${detail.feedLabel || ""}</p>
-        <p class="muted">Educational price-rule event. Not financial advice. Alerts only.</p>
+        <p class="muted">Educational price-rule event. Not financial advice. Not a forecast. Alerts only. Analysis is a deterministic rules engine, not a trained model.</p>
       `;
     }
   }

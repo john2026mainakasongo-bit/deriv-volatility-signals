@@ -1,18 +1,30 @@
-import { applyTick, median } from "./candles.js";
-import { advanceDemoBook, createDemoBook, forceInvalidationPrice, seedPrior } from "./demo.js";
+import { aggregate, applyTick, median } from "./candles.js";
+import { analyzeSymbol, ENGINE_LABEL, ENGINE_NOTE } from "./analysis.js";
+import { advanceDemoBook, createDemoBook, forceInvalidationPrice, seedPrior, stallFollowThrough } from "./demo.js";
 import { evaluateSymbol, findSwings, orderPlanLevels, publicSignal } from "./engine.js";
 import { setupOutcome } from "./outcomes.js";
+import { RecordBook } from "./records.js";
 import { LiveFeed } from "./live.js";
 import { TradingViewFeed } from "./tradingview.js";
 import { FEED_NOTES, SYMBOLS } from "./symbols.js";
+import { CORE_TIMEFRAMES, EXTRA_TIMEFRAMES, TIMEFRAME_IDS, emptySeries, secondsOf } from "./timeframes.js";
 
 function nowSec() {
   return Math.floor(Date.now() / 1000);
 }
 
-function emptySeries() {
-  return { m1: [], m5: [], m15: [] };
-}
+const CORE_COUNT = { m1: 500, m5: 140, m15: 140 };
+const EXTRA_COUNT = {
+  m2: 160,
+  m3: 160,
+  m10: 140,
+  m30: 140,
+  h1: 120,
+  h2: 100,
+  h4: 90,
+  h8: 70,
+  d1: 60,
+};
 
 export class SignalStore {
   constructor() {
@@ -22,6 +34,7 @@ export class SignalStore {
     this.alerts = [];
     this.openSetups = new Map();
     this.outcomes = [];
+    this.records = new RecordBook();
     this.startedAt = Date.now();
     this.liveReady = false;
     this.liveError = null;
@@ -29,6 +42,9 @@ export class SignalStore {
     this.updateListeners = new Set();
     this.refreshing = false;
     this.loadingLive = new Set();
+    this.loadingExtra = new Set();
+    this.analysisCycles = 0;
+    this.lastAnalysisAt = null;
     for (const symbol of SYMBOLS) {
       this.symbols.set(symbol.name, {
         symbol,
@@ -41,10 +57,12 @@ export class SignalStore {
         spreadHistory: [],
         prior: null,
         evaluation: null,
+        analysis: null,
         signal: null,
         demoBook: null,
         seriesRevision: 0,
         loaded: !symbol.apiCode && !symbol.tvSymbol,
+        extraLoaded: false,
       });
     }
     this.live.onTick((tick) => this.#onTick(tick));
@@ -60,9 +78,14 @@ export class SignalStore {
     this.live.connect();
     this.chart.connect();
     setInterval(() => this.#tickDemoAndEvaluate(), 1000);
-    setInterval(() => this.#refreshLiveCandles(), 30000);
+    setInterval(() => this.#refreshLiveCandles(false), 30000);
+    setInterval(() => this.#refreshLiveCandles(true), 120000);
+    setInterval(() => this.records.persist(), 5000);
     await Promise.all([this.#loadLive(), this.#loadCharts()]);
     this.#evaluateAll();
+    this.#loadAllExtra().catch((error) => {
+      this.liveError = error.message || String(error);
+    });
   }
 
   watch(name) {
@@ -76,6 +99,11 @@ export class SignalStore {
     }
     if (state.symbol.tvSymbol && !state.loaded && state.feedKind !== "demo-fallback") {
       this.#loadOneChart(state).catch((error) => {
+        this.liveError = error.message || String(error);
+      });
+    }
+    if (state.loaded && !state.extraLoaded && state.feedKind !== "demo" && state.feedKind !== "demo-fallback") {
+      this.#loadExtra(state).catch((error) => {
         this.liveError = error.message || String(error);
       });
     }
@@ -93,10 +121,27 @@ export class SignalStore {
     for (const listener of this.updateListeners) listener({ kind, name, payload });
   }
 
+  #applySeries(state, series) {
+    const next = emptySeries();
+    for (const id of TIMEFRAME_IDS) next[id] = series[id] || state.series[id] || [];
+    state.series = next;
+  }
+
+  #fillDerivedTimeframes(state) {
+    const m1 = state.series.m1 || [];
+    if (m1.length < 20) return;
+    const next = { ...state.series };
+    for (const id of EXTRA_TIMEFRAMES) {
+      if (next[id]?.length >= 20) continue;
+      next[id] = aggregate(m1, secondsOf(id));
+    }
+    state.series = next;
+  }
+
   #loadDemo(state, now) {
     const book = createDemoBook(state.symbol, now);
     state.demoBook = book;
-    state.series = { m1: book.m1, m5: book.m5, m15: book.m15 };
+    this.#applySeries(state, book);
     state.price = book.price;
     state.bid = book.bid;
     state.ask = book.ask;
@@ -104,6 +149,8 @@ export class SignalStore {
     state.spreadHistory = Array.from({ length: 12 }, () => book.spread);
     state.feedKind = "demo";
     state.loaded = true;
+    state.extraLoaded = true;
+    this.#fillDerivedTimeframes(state);
     state.seriesRevision += 1;
   }
 
@@ -117,26 +164,39 @@ export class SignalStore {
     return liveStates;
   }
 
+  async #fetchCore(state) {
+    if (state.feedKind === "chart" || (state.symbol.tvSymbol && !state.symbol.apiCode)) {
+      const symbol = state.symbol.tvSymbol;
+      const m1 = await this.chart.candles(symbol, "m1", CORE_COUNT.m1);
+      const m5 = await this.chart.candles(symbol, "m5", CORE_COUNT.m5);
+      const m15 = await this.chart.candles(symbol, "m15", CORE_COUNT.m15);
+      return { m1, m5, m15 };
+    }
+    const code = state.symbol.apiCode;
+    const [m1, m5, m15] = await Promise.all([
+      this.live.candles(code, "m1", CORE_COUNT.m1),
+      this.live.candles(code, "m5", CORE_COUNT.m5),
+      this.live.candles(code, "m15", CORE_COUNT.m15),
+    ]);
+    return { m1, m5, m15 };
+  }
+
   async #loadOneLive(state) {
     if (state.feedKind === "live" && state.loaded) return;
     if (this.loadingLive.has(state.symbol.name)) return;
     this.loadingLive.add(state.symbol.name);
     try {
-      const code = state.symbol.apiCode;
-      const [m1, m5, m15] = await Promise.all([
-        this.live.candles(code, "m1"),
-        this.live.candles(code, "m5"),
-        this.live.candles(code, "m15"),
-      ]);
-      if (m1.length < 20 || m5.length < 20 || m15.length < 20) {
+      const core = await this.#fetchCore(state);
+      if (core.m1.length < 20 || core.m5.length < 20 || core.m15.length < 20) {
         throw new Error("Not enough live candles");
       }
-      state.series = { m1, m5, m15 };
-      state.price = m1.at(-1).close;
+      this.#applySeries(state, core);
+      this.#fillDerivedTimeframes(state);
+      state.price = core.m1.at(-1).close;
       state.feedKind = "live";
       state.loaded = true;
       state.seriesRevision += 1;
-      await this.live.subscribe(code);
+      await this.live.subscribe(state.symbol.apiCode);
       this.liveReady = true;
       this.#evaluateState(state);
       this.#emit(state.symbol.name, "state");
@@ -156,20 +216,18 @@ export class SignalStore {
     if (this.loadingLive.has(state.symbol.name)) return;
     this.loadingLive.add(state.symbol.name);
     try {
-      const symbol = state.symbol.tvSymbol;
-      const m1 = await this.chart.candles(symbol, "m1");
-      const m5 = await this.chart.candles(symbol, "m5");
-      const m15 = await this.chart.candles(symbol, "m15");
-      if (m1.length < 20 || m5.length < 20 || m15.length < 20) {
+      const core = await this.#fetchCore({ ...state, feedKind: "chart" });
+      if (core.m1.length < 20 || core.m5.length < 20 || core.m15.length < 20) {
         throw new Error("Not enough chart candles");
       }
-      state.series = { m1, m5, m15 };
-      state.price = m1.at(-1).close;
+      this.#applySeries(state, core);
+      this.#fillDerivedTimeframes(state);
+      state.price = core.m1.at(-1).close;
       state.feedKind = "chart";
       state.loaded = true;
       state.demoBook = null;
       state.seriesRevision += 1;
-      await this.chart.subscribe(symbol);
+      await this.chart.subscribe(state.symbol.tvSymbol);
       this.#evaluateState(state);
       this.#emit(state.symbol.name, "state");
     } catch (error) {
@@ -180,6 +238,70 @@ export class SignalStore {
       this.#emit(state.symbol.name, "state");
     } finally {
       this.loadingLive.delete(state.symbol.name);
+    }
+  }
+
+  async #loadExtra(state) {
+    if (!state.loaded || state.extraLoaded) return;
+    if (state.feedKind === "demo" || state.feedKind === "demo-fallback") {
+      state.extraLoaded = true;
+      return;
+    }
+    if (this.loadingExtra.has(state.symbol.name)) return;
+    this.loadingExtra.add(state.symbol.name);
+    try {
+      this.#fillDerivedTimeframes(state);
+      const next = { ...state.series };
+      const nativeExtra = state.feedKind === "chart" ? ["h4", "d1", "h1", "m30"] : ["m30", "h1", "h4", "d1"];
+      for (const tf of nativeExtra) {
+        try {
+          const count = EXTRA_COUNT[tf] || 80;
+          const rows = state.feedKind === "live"
+            ? await this.live.candles(state.symbol.apiCode, tf, count)
+            : await this.chart.candles(state.symbol.tvSymbol, tf, count);
+          if (rows.length) {
+            const previous = state.series[tf] || [];
+            next[tf] = rows.length >= previous.length ? rows : this.#mergeHistory(previous, rows);
+          }
+        } catch (error) {
+          this.liveError = `${state.symbol.name} ${tf}: ${error.message || String(error)}`;
+        }
+      }
+      if (next.h1?.length) next.h2 = aggregate(next.h1, 7200);
+      if (next.h4?.length) next.h8 = aggregate(next.h4, 28800);
+      state.series = next;
+      state.extraLoaded = true;
+      state.seriesRevision += 1;
+      this.#evaluateState(state);
+      this.#emit(state.symbol.name, "state");
+    } finally {
+      this.loadingExtra.delete(state.symbol.name);
+    }
+  }
+
+  async #loadAllExtra() {
+    const pending = [...this.symbols.values()].filter((state) => state.loaded && !state.extraLoaded);
+    pending.sort((a, b) => {
+      if (a.symbol.name === this.priorityName) return -1;
+      if (b.symbol.name === this.priorityName) return 1;
+      return 0;
+    });
+    for (const state of pending) {
+      try {
+        await this.#loadExtra(state);
+      } catch (error) {
+        this.liveError = error.message || String(error);
+      }
+    }
+    for (const state of pending) {
+      if (state.feedKind !== "chart") continue;
+      if ((state.series.h4 || []).length >= 20 && (state.series.d1 || []).length >= 20) continue;
+      state.extraLoaded = false;
+      try {
+        await this.#loadExtra(state);
+      } catch (error) {
+        this.liveError = error.message || String(error);
+      }
     }
   }
 
@@ -228,8 +350,8 @@ export class SignalStore {
     return incoming;
   }
 
-  async #refreshLiveCandles() {
-    if (this.refreshing) return;
+  async #refreshLiveCandles(includeExtra = false) {
+    if (this.refreshing || this.loadingExtra.size) return;
     this.refreshing = true;
     try {
       for (const state of this.symbols.values()) {
@@ -237,22 +359,21 @@ export class SignalStore {
         const chart = state.feedKind === "chart" && state.symbol.tvSymbol && state.loaded;
         if (!live && !chart) continue;
         try {
-          const [m1, m5, m15] = live
-            ? await Promise.all([
-              this.live.candles(state.symbol.apiCode, "m1", 140),
-              this.live.candles(state.symbol.apiCode, "m5", 140),
-              this.live.candles(state.symbol.apiCode, "m15", 140),
-            ])
-            : [
-              await this.chart.candles(state.symbol.tvSymbol, "m1", 140),
-              await this.chart.candles(state.symbol.tvSymbol, "m5", 140),
-              await this.chart.candles(state.symbol.tvSymbol, "m15", 140),
-            ];
-          state.series = {
-            m1: this.#mergeHistory(state.series.m1, m1),
-            m5: this.#mergeHistory(state.series.m5, m5),
-            m15: this.#mergeHistory(state.series.m15, m15),
-          };
+          const next = { ...state.series };
+          const ids = includeExtra && state.extraLoaded
+            ? [...CORE_TIMEFRAMES, "m30", "h1", "h4", "d1"]
+            : CORE_TIMEFRAMES;
+          for (const tf of ids) {
+            const count = CORE_COUNT[tf] || EXTRA_COUNT[tf] || 80;
+            const rows = live
+              ? await this.live.candles(state.symbol.apiCode, tf, count)
+              : await this.chart.candles(state.symbol.tvSymbol, tf, count);
+            next[tf] = this.#mergeHistory(state.series[tf] || [], rows);
+          }
+          state.series = next;
+          if (next.h1?.length) state.series.h2 = aggregate(next.h1, 7200);
+          if (next.h4?.length) state.series.h8 = aggregate(next.h4, 28800);
+          if (!includeExtra) this.#fillDerivedTimeframes(state);
           state.seriesRevision += 1;
           if (state.symbol.name === this.priorityName) this.#emit(state.symbol.name, "state");
         } catch (error) {
@@ -262,6 +383,15 @@ export class SignalStore {
     } finally {
       this.refreshing = false;
     }
+  }
+
+  #applyTickToSeries(state, epoch, price) {
+    const next = { ...state.series };
+    for (const id of TIMEFRAME_IDS) {
+      if (!next[id]?.length) continue;
+      next[id] = applyTick(next[id], secondsOf(id), epoch, price);
+    }
+    state.series = next;
   }
 
   #onTick(tick) {
@@ -280,11 +410,7 @@ export class SignalStore {
       state.spreadHistory.push(state.spread);
       if (state.spreadHistory.length > 40) state.spreadHistory.shift();
     }
-    state.series = {
-      m1: applyTick(state.series.m1, 60, epoch, price),
-      m5: applyTick(state.series.m5, 300, epoch, price),
-      m15: applyTick(state.series.m15, 900, epoch, price),
-    };
+    this.#applyTickToSeries(state, epoch, price);
     if (state.symbol.name === this.priorityName) this.#emit(state.symbol.name, "tick");
   }
 
@@ -299,11 +425,7 @@ export class SignalStore {
       state.spreadHistory.push(state.spread);
       if (state.spreadHistory.length > 40) state.spreadHistory.shift();
     }
-    state.series = {
-      m1: applyTick(state.series.m1, 60, quote.epoch, quote.quote),
-      m5: applyTick(state.series.m5, 300, quote.epoch, quote.quote),
-      m15: applyTick(state.series.m15, 900, quote.epoch, quote.quote),
-    };
+    this.#applyTickToSeries(state, quote.epoch, quote.quote);
     if (state.symbol.name === this.priorityName) this.#emit(state.symbol.name, "tick");
   }
 
@@ -313,7 +435,7 @@ export class SignalStore {
       if (state.feedKind === "live" || state.feedKind === "chart" || !state.demoBook) continue;
       const book = advanceDemoBook(state.demoBook, state.symbol, now);
       state.demoBook = book;
-      state.series = { m1: book.m1, m5: book.m5, m15: book.m15 };
+      this.#applySeries(state, book);
       state.price = book.price;
       state.bid = book.bid;
       state.ask = book.ask;
@@ -327,6 +449,8 @@ export class SignalStore {
 
   #evaluateAll() {
     for (const state of this.symbols.values()) this.#evaluateState(state);
+    this.analysisCycles += 1;
+    this.lastAnalysisAt = Date.now();
   }
 
   #evaluateState(state) {
@@ -361,10 +485,18 @@ export class SignalStore {
           if (state.symbol.name === "Volatility 90 Index") {
             const forced = forceInvalidationPrice(state.demoBook, evaluation, now);
             state.demoBook = forced;
-            state.series = { m1: forced.m1, m5: forced.m5, m15: forced.m15 };
+            this.#applySeries(state, forced);
             state.price = forced.price;
             state.bid = forced.bid;
             state.ask = forced.ask;
+          }
+          if (state.symbol.name === "Volatility 15 Index") {
+            const stalled = stallFollowThrough(state.demoBook, evaluation, now);
+            state.demoBook = stalled;
+            this.#applySeries(state, stalled);
+            state.price = stalled.price;
+            state.bid = stalled.bid;
+            state.ask = stalled.ask;
           }
           evaluation = evaluateSymbol({
             m1: state.series.m1,
@@ -396,6 +528,10 @@ export class SignalStore {
 
       const previousStatus = state.evaluation?.status;
       const previousReason = state.evaluation?.reason;
+      const previousTrap = state.analysis?.trap?.kind || null;
+      const previousFollow = state.analysis?.followThrough?.state || null;
+      const previousAgreement = state.analysis?.agreement?.state || null;
+      const priorForTraps = state.prior;
       state.evaluation = evaluation;
       if (evaluation.status === "watching" || evaluation.status === "triggered" || evaluation.status === "expired" || evaluation.status === "invalidated") {
         state.prior = {
@@ -408,9 +544,17 @@ export class SignalStore {
       } else if (evaluation.status === "skipped") {
         state.prior = null;
       } else if (evaluation.status === "scanning" && state.prior && (state.prior.status === "expired" || state.prior.status === "invalidated")) {
-        // Price left the finished alert’s zone. Allow a later setup to start cleanly.
         state.prior = null;
       }
+
+      const analysis = analyzeSymbol({
+        series: state.series,
+        evaluation,
+        prior: priorForTraps,
+        price: state.price,
+        nowSec: now,
+      });
+      state.analysis = analysis;
 
       const feed = this.#feedInfo(state);
       state.signal = publicSignal(evaluation, state.symbol, feed);
@@ -419,8 +563,19 @@ export class SignalStore {
       state.signal.spreadValue = state.spread;
       state.signal.bid = state.bid;
       state.signal.ask = state.ask;
+      state.signal.analysis = this.#publicAnalysis(analysis);
+      state.signal.followThrough = analysis.followThrough;
+      state.signal.trap = analysis.trap;
+      if (analysis.followThrough.state === "weak" && evaluation.status === "triggered") {
+        state.signal.statusNote = "weak follow-through";
+      }
 
       this.#recordSetup(state, evaluation, feed);
+      this.records.remember({
+        symbol: state.symbol.name,
+        analysis,
+        evaluation,
+      });
       if (previousStatus !== evaluation.status && ["watching", "triggered", "expired", "invalidated", "skipped"].includes(evaluation.status)) {
         this.alerts.unshift({
           time: Date.now(),
@@ -434,11 +589,36 @@ export class SignalStore {
       }
       if (
         state.symbol.name === this.priorityName &&
-        (previousStatus !== evaluation.status || previousReason !== evaluation.reason)
+        (previousStatus !== evaluation.status ||
+          previousReason !== evaluation.reason ||
+          previousTrap !== (analysis.trap?.kind || null) ||
+          previousFollow !== (analysis.followThrough?.state || null) ||
+          previousAgreement !== (analysis.agreement?.state || null))
       ) {
         this.#emit(state.symbol.name, "state");
       }
     }
+  }
+
+  #publicAnalysis(analysis) {
+    if (!analysis) return null;
+    return {
+      engine: analysis.engine,
+      model: null,
+      trained: false,
+      label: analysis.label,
+      educational: analysis.educational,
+      updatedAt: analysis.updatedAt,
+      agreement: analysis.agreement,
+      timeframes: analysis.timeframes,
+      traps: analysis.traps,
+      trap: analysis.trap,
+      followThrough: analysis.followThrough,
+      notes: analysis.notes,
+      decision: analysis.decision,
+      strategy: analysis.strategy,
+      reasons: analysis.reasons,
+    };
   }
 
   #feedInfo(state) {
@@ -458,6 +638,7 @@ export class SignalStore {
     const rows = SYMBOLS.map((symbol) => {
       const state = this.symbols.get(symbol.name);
       const feed = this.#feedInfo(state);
+      const analysis = state.analysis;
       return {
         name: symbol.name,
         family: symbol.family,
@@ -476,6 +657,12 @@ export class SignalStore {
         direction: state.signal?.direction || null,
         entryType: state.signal?.entryType || null,
         bias: state.signal?.bias?.state || null,
+        agreement: analysis?.agreement?.state || null,
+        trap: analysis?.trap?.kind || null,
+        followThrough: analysis?.followThrough?.state || null,
+        strategy: analysis?.strategy || null,
+        analysisUpdatedAt: analysis?.updatedAt || null,
+        extraLoaded: state.extraLoaded,
       };
     });
     const liveCount = rows.filter((row) => row.feed === "live").length;
@@ -486,6 +673,10 @@ export class SignalStore {
       timezone: "Africa/Nairobi",
       alertsOnly: true,
       orderPlacement: false,
+      analysisEngine: ENGINE_LABEL,
+      analysisNote: ENGINE_NOTE,
+      analysisCycles: this.analysisCycles,
+      lastAnalysisAt: this.lastAnalysisAt,
       kenyaNote:
         "Scope is Kenya. The 25 names are Deriv’s published global MT5 Volatility range. A Kenya MT5 login was not available, so account-level availability is unconfirmed.",
       feedSummary: {
@@ -502,6 +693,7 @@ export class SignalStore {
       alerts: this.alerts,
       outcomes: this.outcomes,
       openSetups: [...this.openSetups.values()],
+      records: this.records.snapshot(),
     };
   }
 
@@ -518,6 +710,7 @@ export class SignalStore {
           feed: feed.kind,
           direction: plan.direction,
           status: evaluation.status,
+          strategy: evaluation.plan?.type === "B" || evaluation.bias?.state === "range" ? "type-b" : evaluation.plan?.type === "A" ? "type-a" : "structure",
           entry,
           stop: plan.stop,
           invalidation: plan.invalidation,
@@ -550,6 +743,7 @@ export class SignalStore {
         closePrice: state.price,
       });
       this.outcomes = this.outcomes.slice(0, 200);
+      this.records.markOutcome(state.symbol.name, outcome);
       this.openSetups.delete(setupId);
     }
   }
@@ -568,16 +762,21 @@ export class SignalStore {
         m5: findSwings(evaluation?.chart?.m5 || []),
       },
       plan: evaluation?.plan || null,
+      analysis: this.#publicAnalysis(state.analysis),
+      records: this.records.forSymbol(name).slice(0, 8),
       riskNotes: evaluation?.riskNotes || [],
       medianSpread: median(state.spreadHistory),
       seriesRevision: state.seriesRevision,
       loaded: state.loaded,
+      extraLoaded: state.extraLoaded,
     };
   }
 
   tickUpdate(name) {
     const state = this.symbols.get(name);
     if (!state) return null;
+    const last = {};
+    for (const id of TIMEFRAME_IDS) last[id] = state.series[id]?.at(-1) || null;
     return {
       name,
       price: state.price,
@@ -585,13 +784,19 @@ export class SignalStore {
       ask: state.ask,
       status: state.signal?.status || "scanning",
       reason: state.signal?.reason || "",
-      last: {
-        m1: state.series.m1.at(-1) || null,
-        m5: state.series.m5.at(-1) || null,
-        m15: state.series.m15.at(-1) || null,
-      },
+      analysis: this.#publicAnalysis(state.analysis),
+      last,
       seriesRevision: state.seriesRevision,
       loaded: state.loaded,
+    };
+  }
+
+  recordsView() {
+    return {
+      engine: ENGINE_LABEL,
+      model: null,
+      note: ENGINE_NOTE,
+      ...this.records.snapshot(),
     };
   }
 }
