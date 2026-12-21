@@ -360,6 +360,14 @@ function priceThroughInvalidation(price, plan) {
   return plan.direction === "long" ? price < plan.invalidation : price > plan.invalidation;
 }
 
+export function triggerCandleLeftLevel(plan) {
+  const candle = plan?.triggerCandle;
+  if (!candle || !Number.isFinite(plan.invalidation) || !Number.isFinite(plan.stop)) return false;
+  if (plan.direction === "long") return candle.low < plan.invalidation || candle.low <= plan.stop;
+  if (plan.direction === "short") return candle.high > plan.invalidation || candle.high >= plan.stop;
+  return false;
+}
+
 export function orderPlanLevels(plan) {
   if (!plan || !Number.isFinite(plan.stop) || !Number.isFinite(plan.invalidation)) return plan;
   const buffer = Number.isFinite(plan.buffer) && plan.buffer > 0 ? plan.buffer : 0;
@@ -513,6 +521,24 @@ export function evaluateSymbol(input) {
   clipEntryZone(plan);
   if (plan.zoneLow > plan.zoneHigh) {
     return result("skipped", "The location zone does not stay on the valid side of invalidation.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  if (plan.triggerOk && triggerCandleLeftLevel(plan)) {
+    return result("skipped", "The trigger candle already traded through invalidation or the written stop.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  if (plan.triggerOk && (price < plan.zoneLow || price > plan.zoneHigh)) {
+    return result("skipped", "Price has already left the location zone.", {
       chart,
       price,
       bias,

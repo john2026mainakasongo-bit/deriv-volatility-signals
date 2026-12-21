@@ -389,7 +389,7 @@ export function createTradeView(root, helpers) {
       strip.innerHTML = `
         <div class="entry-status">
           <strong id="trade-title">${detail.name}</strong>
-          <span>${helpers.pill(detail.status)} ${helpers.feedPill(detail.feed)} <b class="live-price">${helpers.num(detail.price)}</b></span>
+          <span>${helpers.pill(detail.status)} ${helpers.feedPill(detail.feed)} <b class="live-price">${helpers.num(detail.price)}</b>${detail.feed === "live" ? "" : ` <span class="muted">demo price, not a Deriv quote</span>`}</span>
           <span class="muted">${TF_LABEL[view.tf]}${signal.direction ? ` · ${signal.direction}` : ""} · price-rule event</span>
         </div>
         ${prices}

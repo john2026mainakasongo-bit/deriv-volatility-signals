@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels } from "../server/engine.js";
+import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels, triggerCandleLeftLevel } from "../server/engine.js";
 import { closedCandles } from "../server/candles.js";
 
 function c(time, open, high, low, close) {
@@ -266,4 +266,22 @@ test("a short stop stays above invalidation", () => {
     buffer: 56.71,
   });
   assert.ok(plan.stop > plan.invalidation);
+});
+
+test("a long trigger is rejected after the candle trades through the stop", () => {
+  assert.equal(triggerCandleLeftLevel({
+    direction: "long",
+    stop: 13938.077,
+    invalidation: 13938.677,
+    triggerCandle: { low: 13936.685, high: 13940.471 },
+  }), true);
+});
+
+test("a short trigger is rejected after the candle trades through invalidation", () => {
+  assert.equal(triggerCandleLeftLevel({
+    direction: "short",
+    stop: 7709.302,
+    invalidation: 7708.702,
+    triggerCandle: { low: 7706.564, high: 7712.404 },
+  }), true);
 });

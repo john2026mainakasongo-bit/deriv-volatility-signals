@@ -119,7 +119,7 @@ function renderOverview() {
             <tr>
               <td><a href="#/trade/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
               <td>${feedPill(row.feed)}</td>
-              <td>${num(row.price)}</td>
+              <td>${row.feed === "live" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
               <td>${row.bias || "—"}</td>
               <td>${pill(row.status)}</td>
               <td>${row.entryType || "—"}<div class="muted">${row.direction || ""}</div></td>
