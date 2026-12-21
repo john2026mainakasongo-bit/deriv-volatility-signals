@@ -76,7 +76,8 @@ export function createTradeView(root, helpers) {
     view.series = view.chart.addSeries(CandlestickSeries, {
       upColor: "#7dcea0",
       downColor: "#d27b6c",
-      borderVisible: false,
+      borderVisible: true,
+      wickVisible: true,
       wickUpColor: "#7dcea0",
       wickDownColor: "#d27b6c",
       lastValueVisible: false,

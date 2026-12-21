@@ -1,4 +1,4 @@
-import { aggregate, bucketStart, closedCandles } from "./candles.js";
+import { aggregate, applyTick, bucketStart, closedCandles } from "./candles.js";
 import { atr, findSwings } from "./engine.js";
 
 function mulberry32(seed) {
@@ -20,8 +20,24 @@ function hashName(name) {
   return h >>> 0;
 }
 
-function wick(rand, scale) {
-  return Math.abs(scale) * (0.15 + rand() * 0.35);
+function candleFromTicks(time, open, close, rand, scale) {
+  const body = Math.abs(close - open);
+  const reach = Math.max(body * 0.85, Math.abs(scale) * 1.6, Math.abs(close) * 0.0011);
+  const ticks = [open];
+  for (let i = 1; i <= 6; i += 1) {
+    const along = open + (close - open) * (i / 6);
+    ticks.push(along + (rand() - 0.5) * reach * 0.3);
+  }
+  ticks.push(Math.max(open, close) + reach * (0.55 + rand() * 0.45));
+  ticks.push(Math.min(open, close) - reach * (0.55 + rand() * 0.45));
+  ticks.push(close);
+  return {
+    time,
+    open,
+    high: Math.max(...ticks),
+    low: Math.min(...ticks),
+    close,
+  };
 }
 
 export function candlesFromCloses(closes, startTime, step, rand, scale) {
@@ -29,15 +45,7 @@ export function candlesFromCloses(closes, startTime, step, rand, scale) {
   let open = closes[0];
   for (let i = 0; i < closes.length; i += 1) {
     const close = closes[i];
-    const high = Math.max(open, close) + wick(rand, scale);
-    const low = Math.min(open, close) - wick(rand, scale);
-    candles.push({
-      time: startTime + i * step,
-      open,
-      high,
-      low,
-      close,
-    });
+    candles.push(candleFromTicks(startTime + i * step, open, close, rand, scale));
     open = close;
   }
   return candles;
@@ -77,9 +85,12 @@ function stampSwingPath(points, barsPerLeg) {
   for (let p = 0; p < points.length - 1; p += 1) {
     const from = points[p];
     const to = points[p + 1];
+    const span = to - from;
     for (let i = 0; i < barsPerLeg; i += 1) {
       const t = (i + 1) / barsPerLeg;
-      closes.push(from + (to - from) * t);
+      const wobble = i === barsPerLeg - 1 ? 0 : Math.sin((p + 1) * 1.7 + i * 0.9) * Math.abs(span) * 0.22;
+      const next = from + span * t + wobble;
+      closes.push(Math.min(Math.max(next, Math.min(from, to)), Math.max(from, to)));
     }
   }
   return closes;
@@ -124,7 +135,36 @@ function pullbackToLevel(symbol, nowSec, mode) {
     closes.push(target + zone * 0.15);
   }
   history = buildHistory(symbol, nowSec, closes, Math.min(scale * 0.08, zone * 0.15));
+  if (mode === "triggered") history = keepTriggerAbovePullback(history, nowSec);
   return { history, intent: mode };
+}
+
+function keepTriggerAbovePullback(history, nowSec) {
+  const m1 = history.m1.map((candle) => ({ ...candle }));
+  const m5 = closedCandles(aggregate(m1, 300), 300, nowSec);
+  const swings = findSwings(m5);
+  const level = swings.lows.at(-1)?.price;
+  const impulse = swings.highs.at(-1);
+  const setupAtr = atr(m5);
+  const trigger = m1.at(-1);
+  if (!trigger || !level || !impulse || !setupAtr) return history;
+  const zone = 0.3 * setupAtr;
+  const pull = m1.filter((candle) => candle.time >= impulse.time && candle.time < trigger.time);
+  if (!pull.length) return history;
+  const extreme = pull.reduce((best, candle) => (candle.low < best.low ? candle : best));
+  const zoneHigh = level + zone;
+  const zoneLow = level - zone;
+  const tick = Math.abs(level) * 0.00004;
+  if (extreme.high > zoneHigh - tick * 2) {
+    extreme.high = Math.max(extreme.open, extreme.close, zoneHigh - tick * 3);
+  }
+  const need = Math.min(zoneHigh - tick, Math.max(trigger.open + tick, extreme.high + tick, level));
+  if (!(need > extreme.high && need > trigger.open && need >= zoneLow && need <= zoneHigh)) return history;
+  trigger.close = need;
+  trigger.low = Math.max(Math.min(trigger.low, trigger.open, trigger.close), extreme.low + tick);
+  trigger.high = Math.max(trigger.high, trigger.open, trigger.close);
+  trigger.low = Math.min(trigger.low, trigger.open, trigger.close);
+  return { m1, m5: aggregate(m1, 300), m15: aggregate(m1, 900) };
 }
 
 function scenarioWatching(symbol, nowSec) {
@@ -201,30 +241,26 @@ export function createDemoBook(symbol, nowSec) {
 export function advanceDemoBook(book, symbol, nowSec) {
   const last = book.m1.at(-1);
   const bucket = bucketStart(nowSec, 60);
-  const rand = mulberry32((hashName(symbol.name) + bucket) >>> 0);
+  // One price per demo tick. Seed each second so the minute is not a single straight move.
+  const rand = mulberry32((hashName(symbol.name) + nowSec * 1009) >>> 0);
   const scale = Math.max(symbol.demoStart * 0.00025, 0.0001);
-  let price = last.close;
-  const m1 = book.m1.slice();
-  if (!last || last.time < bucket) {
-    const open = last ? last.close : symbol.demoStart;
-    price = open + (rand() - 0.5) * scale;
-    m1.push({
-      time: bucket,
-      open,
-      high: Math.max(open, price),
-      low: Math.min(open, price),
-      close: price,
-    });
-  } else {
-    price = last.close + (rand() - 0.48) * scale * 0.35;
-    m1[m1.length - 1] = {
-      time: last.time,
-      open: last.open,
-      high: Math.max(last.high, price),
-      low: Math.min(last.low, price),
-      close: price,
-    };
+  const open = last ? last.close : symbol.demoStart;
+  const sameCandle = Boolean(last && last.time === bucket);
+  const recent = book.m1.slice(-8);
+  const avgRange = recent.length
+    ? recent.reduce((sum, candle) => sum + (candle.high - candle.low), 0) / recent.length
+    : scale;
+  const close = (sameCandle ? last.close : open) + (rand() - 0.48) * scale * (sameCandle ? 0.35 : 1);
+  const reach = Math.max(scale, avgRange * 0.28) * (0.7 + rand() * 0.5);
+  const ticks = sameCandle
+    ? [close + reach, close - reach * 0.75, close]
+    : [open, open + reach, open - reach * 0.75, close];
+  let m1 = book.m1.slice();
+  if (!sameCandle) {
+    m1.push({ time: bucket, open, high: open, low: open, close: open });
   }
+  for (const tickPrice of ticks) m1 = applyTick(m1, 60, nowSec, tickPrice);
+  const price = close;
   const spread = book.spread;
   return {
     ...book,
@@ -275,8 +311,8 @@ export function forceInvalidationPrice(book, evaluation, nowSec) {
   const m1 = book.m1.map((candle) => {
     if (candle.time < target.time || candle.time >= target.time + 300) return candle;
     const next = { ...candle, close };
-    if (plan.direction === "long") next.low = Math.min(next.low, close);
-    else next.high = Math.max(next.high, close);
+    next.high = Math.max(next.high, next.open, close);
+    next.low = Math.min(next.low, next.open, close);
     return next;
   });
   const m5 = aggregate(m1, 300);
