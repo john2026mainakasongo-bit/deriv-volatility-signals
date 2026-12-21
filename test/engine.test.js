@@ -176,6 +176,48 @@ test("watching setup is invalidated when price trades through the written stop",
   assert.equal(result.plan.stop, 99);
 });
 
+test("watching long is invalidated when price trades through invalidation", () => {
+  const m15 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 900, END);
+  const m5 = seriesFromTurns([120, 130, 124, 136, 128, 140, 130, 133], 300, END);
+  const m1 = seriesFromTurns([133, 132, 131.5, 131, 130.5, 130, 129.5], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 99.5,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "watch-inv-1",
+      status: "watching",
+      plan: { direction: "long", invalidation: 100, stop: 99, level: 104, enteredAt: m5.at(-2).time },
+    },
+  });
+  assert.equal(result.status, "invalidated");
+});
+
+test("watching short is invalidated when price trades through invalidation", () => {
+  const m15 = seriesFromTurns([140, 120, 130, 110, 122, 100, 112, 104], 900, END);
+  const m5 = seriesFromTurns([120, 110, 116, 106, 112, 102, 108, 105], 300, END);
+  const m1 = seriesFromTurns([105, 106, 105.5, 106.2, 105.8, 106.4, 106], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 111,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "watch-inv-short",
+      status: "watching",
+      plan: { direction: "short", invalidation: 110, stop: 112, level: 106, enteredAt: m5.at(-2).time },
+    },
+  });
+  assert.equal(result.status, "invalidated");
+});
+
 test("long entry zone stays above the stop and invalidation", () => {
   const plan = clipEntryZone({
     direction: "long",

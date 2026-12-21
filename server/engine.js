@@ -353,6 +353,11 @@ function stopHit(price, plan) {
   return plan.direction === "long" ? price <= plan.stop : price >= plan.stop;
 }
 
+function priceThroughInvalidation(price, plan) {
+  if (!plan || !Number.isFinite(price) || !Number.isFinite(plan.invalidation)) return false;
+  return plan.direction === "long" ? price < plan.invalidation : price > plan.invalidation;
+}
+
 export function clipEntryZone(plan) {
   if (!plan || !Number.isFinite(plan.zoneLow) || !Number.isFinite(plan.zoneHigh)) return plan;
   if (plan.direction === "long") {
@@ -410,8 +415,8 @@ export function evaluateSymbol(input) {
   const cost = spreadCheck(spread, spreadHistory);
 
   if (prior && (prior.status === "watching" || prior.status === "triggered") && prior.plan) {
-    if (setupClosedBeyond(m5, prior.plan) || stopHit(price, prior.plan)) {
-      return result("invalidated", "Setup close beyond invalidation, or price traded through the written stop.", {
+    if (setupClosedBeyond(m5, prior.plan) || priceThroughInvalidation(price, prior.plan) || stopHit(price, prior.plan)) {
+      return result("invalidated", "Price traded through invalidation or the written stop.", {
         chart,
         price,
         bias,
@@ -473,9 +478,8 @@ export function evaluateSymbol(input) {
     return result("scanning", plan.reason, { chart, price, bias, cost, plan });
   }
 
-  clipEntryZone(plan);
-  if (plan.zoneLow > plan.zoneHigh) {
-    return result("skipped", "The location zone does not stay on the valid side of invalidation.", {
+  if (priceThroughInvalidation(price, plan)) {
+    return result("skipped", "Price is already through invalidation.", {
       chart,
       price,
       bias,
@@ -485,6 +489,16 @@ export function evaluateSymbol(input) {
   }
   if (stopHit(price, plan)) {
     return result("skipped", "Price is already through the written stop.", {
+      chart,
+      price,
+      bias,
+      cost,
+      plan,
+    });
+  }
+  clipEntryZone(plan);
+  if (plan.zoneLow > plan.zoneHigh) {
+    return result("skipped", "The location zone does not stay on the valid side of invalidation.", {
       chart,
       price,
       bias,
