@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings } from "../server/engine.js";
+import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels } from "../server/engine.js";
 import { closedCandles } from "../server/candles.js";
 
 function c(time, open, high, low, close) {
@@ -246,4 +246,24 @@ test("short entry zone stays below the stop and invalidation", () => {
   assert.equal(plan.zoneLow, 7703.11);
   assert.ok(plan.zoneHigh < plan.stop);
   assert.ok(plan.zoneHigh <= plan.invalidation);
+});
+
+test("a long stop stays below invalidation", () => {
+  const plan = orderPlanLevels({
+    direction: "long",
+    stop: 55554.6179,
+    invalidation: 55287.8795,
+    buffer: 56.71,
+  });
+  assert.ok(plan.stop < plan.invalidation);
+});
+
+test("a short stop stays above invalidation", () => {
+  const plan = orderPlanLevels({
+    direction: "short",
+    stop: 55200,
+    invalidation: 55287.8795,
+    buffer: 56.71,
+  });
+  assert.ok(plan.stop > plan.invalidation);
 });

@@ -201,7 +201,9 @@ function planTypeA({ direction, setup, trigger, bias, price, spread }) {
 
   const buffer = stopBuffer(spread, triggerAtr);
   const invalidation = direction === "long" ? Math.min(marked.price, extreme.low) : Math.max(marked.price, extreme.high);
-  const stop = direction === "long" ? extreme.low - buffer : extreme.high + buffer;
+  const stop = direction === "long"
+    ? Math.min(extreme.low, invalidation) - buffer
+    : Math.max(extreme.high, invalidation) + buffer;
   const target =
     direction === "long"
       ? (bias.lastHigh?.price ?? pulled.impulse.price)
@@ -358,6 +360,17 @@ function priceThroughInvalidation(price, plan) {
   return plan.direction === "long" ? price < plan.invalidation : price > plan.invalidation;
 }
 
+export function orderPlanLevels(plan) {
+  if (!plan || !Number.isFinite(plan.stop) || !Number.isFinite(plan.invalidation)) return plan;
+  const buffer = Number.isFinite(plan.buffer) && plan.buffer > 0 ? plan.buffer : 0;
+  if (plan.direction === "long" && plan.stop >= plan.invalidation) {
+    plan.stop = plan.invalidation - (buffer || Math.abs(plan.invalidation) * 0.0001 || 0.01);
+  } else if (plan.direction === "short" && plan.stop <= plan.invalidation) {
+    plan.stop = plan.invalidation + (buffer || Math.abs(plan.invalidation) * 0.0001 || 0.01);
+  }
+  return plan;
+}
+
 export function clipEntryZone(plan) {
   if (!plan || !Number.isFinite(plan.zoneLow) || !Number.isFinite(plan.zoneHigh)) return plan;
   if (plan.direction === "long") {
@@ -420,7 +433,7 @@ export function evaluateSymbol(input) {
         chart,
         price,
         bias,
-        plan: prior.plan,
+        plan: orderPlanLevels({ ...prior.plan }),
         cost,
         id: prior.id,
       });
@@ -430,7 +443,7 @@ export function evaluateSymbol(input) {
         chart,
         price,
         bias,
-        plan: prior.plan,
+        plan: orderPlanLevels({ ...prior.plan }),
         cost,
         id: prior.id,
       });
@@ -458,6 +471,7 @@ export function evaluateSymbol(input) {
   if (plan.skip) {
     return result("skipped", plan.reason, { chart, price, bias, cost, plan });
   }
+  if (plan.ready) orderPlanLevels(plan);
   if (prior && (prior.status === "expired" || prior.status === "invalidated")) {
     const zone = prior.plan?.zoneLow != null && prior.plan?.zoneHigh != null
       ? price >= prior.plan.zoneLow && price <= prior.plan.zoneHigh
@@ -468,7 +482,7 @@ export function evaluateSymbol(input) {
         price,
         bias,
         cost,
-        plan: prior.plan,
+        plan: orderPlanLevels({ ...prior.plan }),
         id: prior.id,
       });
     }

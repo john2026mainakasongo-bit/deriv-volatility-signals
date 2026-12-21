@@ -1,6 +1,6 @@
 import { applyTick, median } from "./candles.js";
 import { advanceDemoBook, createDemoBook, forceInvalidationPrice, seedPrior } from "./demo.js";
-import { evaluateSymbol, findSwings, publicSignal } from "./engine.js";
+import { evaluateSymbol, findSwings, orderPlanLevels, publicSignal } from "./engine.js";
 import { LiveFeed } from "./live.js";
 import { FEED_NOTES, SYMBOLS } from "./symbols.js";
 
@@ -309,7 +309,7 @@ export class SignalStore {
           ...evaluation,
           status: state.prior.status,
           reason: state.prior.reason,
-          plan: state.prior.plan || evaluation.plan,
+          plan: orderPlanLevels({ ...(state.prior.plan || evaluation.plan) }),
           id: state.prior.id,
         };
       }
