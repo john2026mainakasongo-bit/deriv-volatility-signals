@@ -66,6 +66,11 @@ app.get("/api/alerts", (_req, res) => {
   res.json({ alerts: store.snapshot().alerts });
 });
 
+app.get("/api/outcomes", (_req, res) => {
+  const snap = store.snapshot();
+  res.json({ outcomes: snap.outcomes, openSetups: snap.openSetups });
+});
+
 // Alerts only. No route places, modifies, or closes an order.
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found. This platform is alerts only." });

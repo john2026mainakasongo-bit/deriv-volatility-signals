@@ -1,6 +1,7 @@
 import { applyTick, median } from "./candles.js";
 import { advanceDemoBook, createDemoBook, forceInvalidationPrice, seedPrior } from "./demo.js";
 import { evaluateSymbol, findSwings, orderPlanLevels, publicSignal } from "./engine.js";
+import { setupOutcome } from "./outcomes.js";
 import { LiveFeed } from "./live.js";
 import { FEED_NOTES, SYMBOLS } from "./symbols.js";
 
@@ -17,6 +18,8 @@ export class SignalStore {
     this.live = new LiveFeed();
     this.symbols = new Map();
     this.alerts = [];
+    this.openSetups = new Map();
+    this.outcomes = [];
     this.startedAt = Date.now();
     this.liveReady = false;
     this.liveError = null;
@@ -340,6 +343,7 @@ export class SignalStore {
       state.signal.bid = state.bid;
       state.signal.ask = state.ask;
 
+      this.#recordSetup(state, evaluation, feed);
       if (previousStatus !== evaluation.status && ["watching", "triggered", "expired", "invalidated", "skipped"].includes(evaluation.status)) {
         this.alerts.unshift({
           time: Date.now(),
@@ -413,7 +417,58 @@ export class SignalStore {
       },
       symbols: rows,
       alerts: this.alerts,
+      outcomes: this.outcomes,
+      openSetups: [...this.openSetups.values()],
     };
+  }
+
+  #recordSetup(state, evaluation, feed) {
+    const plan = evaluation.plan;
+    const id = evaluation.id || state.prior?.id;
+    if ((evaluation.status === "watching" || evaluation.status === "triggered") && plan && id) {
+      const existing = this.openSetups.get(id);
+      const entry = Number.isFinite(plan.triggerCandle?.close) ? plan.triggerCandle.close : plan.level;
+      if (!existing) {
+        this.openSetups.set(id, {
+          id,
+          symbol: state.symbol.name,
+          feed: feed.kind,
+          direction: plan.direction,
+          status: evaluation.status,
+          entry,
+          stop: plan.stop,
+          invalidation: plan.invalidation,
+          target: plan.target,
+          openedAt: Date.now(),
+        });
+      } else {
+        existing.status = evaluation.status;
+        existing.stop = plan.stop;
+        existing.invalidation = plan.invalidation;
+        existing.target = plan.target;
+        if (Number.isFinite(plan.triggerCandle?.close)) existing.entry = plan.triggerCandle.close;
+      }
+    }
+
+    for (const [setupId, record] of this.openSetups) {
+      if (record.symbol !== state.symbol.name) continue;
+      const candle = state.series.m1.at(-1);
+      const laterCandle = candle && candle.time * 1000 >= record.openedAt ? candle : null;
+      let outcome = setupOutcome(record, state.price, laterCandle);
+      if (!outcome && evaluation.status === "expired" && record.id === id) outcome = "expiry";
+      if (!outcome && evaluation.status === "invalidated" && record.id === id) {
+        outcome = setupOutcome(record, state.price, laterCandle) || "invalidation";
+      }
+      if (!outcome) continue;
+      this.outcomes.unshift({
+        ...record,
+        outcome,
+        closedAt: Date.now(),
+        closePrice: state.price,
+      });
+      this.outcomes = this.outcomes.slice(0, 200);
+      this.openSetups.delete(setupId);
+    }
   }
 
   detail(name) {

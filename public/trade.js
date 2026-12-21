@@ -9,6 +9,7 @@ export function createTradeView(root, helpers) {
     series: null,
     markers: null,
     priceLines: [],
+    pathSeries: null,
     detail: null,
     fittedKey: "",
     paintedRevision: -1,
@@ -26,6 +27,7 @@ export function createTradeView(root, helpers) {
       view.series = null;
       view.markers = null;
       view.priceLines = [];
+      view.pathSeries = null;
     }
   }
 
@@ -64,7 +66,7 @@ export function createTradeView(root, helpers) {
     const host = root.querySelector("#trade-chart");
     if (!host || !window.LightweightCharts) return;
     if (view.chart) return;
-    const { createChart, CandlestickSeries, createSeriesMarkers, CrosshairMode } = window.LightweightCharts;
+    const { createChart, CandlestickSeries, LineSeries, LineStyle, createSeriesMarkers, CrosshairMode } = window.LightweightCharts;
     view.chart = createChart(host, {
       autoSize: true,
       layout: { background: { color: "#0c100b" }, textColor: "#c5d0bc" },
@@ -118,12 +120,49 @@ export function createTradeView(root, helpers) {
     }));
   }
 
+  function drawSetupPath(detail, candles, guided) {
+    const { LineSeries, LineStyle } = window.LightweightCharts;
+    if (!view.pathSeries && view.chart && LineSeries) {
+      view.pathSeries = view.chart.addSeries(LineSeries, {
+        color: "#9ec7e8",
+        lineWidth: 2,
+        lineStyle: LineStyle?.Dashed ?? 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        autoscaleInfoProvider: () => null,
+      });
+    }
+    const note = root.querySelector("#setup-path-note");
+    const last = candles.at(-1);
+    const target = detail.plan?.target;
+    if (!view.pathSeries || !guided || !last || !Number.isFinite(target)) {
+      view.pathSeries?.setData([]);
+      view.pathEnd = null;
+      if (note) note.hidden = true;
+      return;
+    }
+    const step = view.tf === "m15" ? 900 : view.tf === "m5" ? 300 : 60;
+    const endTime = last.time + step * 10;
+    view.pathSeries.setData([
+      { time: last.time, value: last.close },
+      { time: endTime, value: target },
+    ]);
+    view.pathEnd = { time: endTime, price: target };
+    if (note) {
+      note.hidden = false;
+      note.textContent = "Setup path: setup guide, not a forecast.";
+    }
+  }
+
   function drawMarks(detail, candles) {
     for (const line of view.priceLines) view.series.removePriceLine(line);
     view.priceLines = [];
     const active = ACTIVE.includes(detail.status);
     const plan = active ? (detail.plan || {}) : {};
     const entry = active ? entryOf(detail) : { price: null, kind: "Entry", time: null };
+    const guided = detail.status === "watching" || detail.status === "triggered";
+    view.scaleTarget = null;
     view.scaleMarks = [entry.price, plan.zoneLow, plan.zoneHigh, plan.stop, plan.invalidation].filter(Number.isFinite);
 
     const line = (price, color, style, width) => {
@@ -140,6 +179,8 @@ export function createTradeView(root, helpers) {
     line(entry.price, "#f0d48a", 0, 2);
     line(plan.stop, "#e07a5f", 0, 2);
     line(plan.invalidation, "#d27b6c", 2, 2);
+    if (guided) line(plan.target, "#7dcea0", 0, 2);
+    drawSetupPath(detail, candles, guided);
 
     const markers = [];
     if (view.showSwings) {
@@ -244,9 +285,16 @@ export function createTradeView(root, helpers) {
       { key: "entry", text: entry.kind === "Entry zone" ? "Level" : entry.kind, price: entry.price, color: "#f0d48a" },
       { key: "stop", text: "Stop", price: plan.stop, color: "#e07a5f" },
       { key: "invalidation", text: "Invalidation", price: plan.invalidation, color: "#d27b6c" },
-    ].filter((item) => Number.isFinite(item.price));
+    ];
+    if (view.detail.status === "watching" || view.detail.status === "triggered") {
+      const targetY = Number.isFinite(plan.target) ? view.series.priceToCoordinate(plan.target) : null;
+      if (targetY != null && targetY >= 8 && targetY <= host.clientHeight - 8) {
+        items.push({ key: "target", text: "Take profit", price: plan.target, color: "#7dcea0" });
+      }
+    }
+    const labeled = items.filter((item) => Number.isFinite(item.price));
 
-    const placed = items.map((item) => ({
+    const placed = labeled.map((item) => ({
       ...item,
       y: view.series.priceToCoordinate(item.price),
     })).filter((item) => item.y != null);
@@ -261,6 +309,49 @@ export function createTradeView(root, helpers) {
         ${item.text} ${helpers.num(item.price)}
       </div>
     `).join("");
+
+    const edge = root.querySelector("#take-profit-edge");
+    const guidedNow = view.detail.status === "watching" || view.detail.status === "triggered";
+    const targetPrice = guidedNow ? plan.target : null;
+    if (edge && Number.isFinite(targetPrice)) {
+      const y = view.series.priceToCoordinate(targetPrice);
+      const height = host.clientHeight;
+      if (y == null || y < 8 || y > height - 8) {
+        edge.hidden = false;
+        edge.textContent = `Take profit ${helpers.num(targetPrice)}`;
+        const above = view.detail.plan?.direction === "short" ? false : true;
+        edge.style.top = above ? "8px" : `${Math.max(8, height - 28)}px`;
+      } else {
+        edge.hidden = true;
+      }
+    } else if (edge) {
+      edge.hidden = true;
+    }
+
+    const pathLabel = root.querySelector("#setup-path-label");
+    if (pathLabel && view.pathEnd && view.chart) {
+      const x = view.chart.timeScale().timeToCoordinate(view.pathEnd.time);
+      const y = view.series.priceToCoordinate(view.pathEnd.price);
+      const candles = candlesOf(view.detail);
+      const last = candles.at(-1);
+      const startX = last ? view.chart.timeScale().timeToCoordinate(last.time) : null;
+      const startY = last ? view.series.priceToCoordinate(last.close) : null;
+      const anchorX = x != null ? x : startX;
+      const anchorY = y != null ? y : (view.detail.plan?.direction === "short" ? host.clientHeight - 36 : 36);
+      if (anchorX != null && Number.isFinite(anchorY)) {
+        pathLabel.hidden = false;
+        pathLabel.style.left = `${Math.round(Math.max(8, Math.min(anchorX - 40, host.clientWidth - 96)))}px`;
+        pathLabel.style.top = `${Math.round(Math.max(8, anchorY - 18))}px`;
+      } else if (startX != null && startY != null) {
+        pathLabel.hidden = false;
+        pathLabel.style.left = `${Math.round(startX + 8)}px`;
+        pathLabel.style.top = `${Math.round(startY)}px`;
+      } else {
+        pathLabel.hidden = true;
+      }
+    } else if (pathLabel) {
+      pathLabel.hidden = true;
+    }
 
     const zone = root.querySelector("#trade-zone");
     if (zone && active && Number.isFinite(plan.zoneLow) && Number.isFinite(plan.zoneHigh)) {
@@ -305,6 +396,9 @@ export function createTradeView(root, helpers) {
           <div id="trade-zone" class="trade-zone" hidden></div>
           <div id="trade-chart" class="trade-chart"></div>
           <div id="trade-labels" class="trade-labels"></div>
+          <div id="setup-path-label" class="setup-path-label" hidden>Setup path</div>
+          <p id="setup-path-note" class="setup-path-note" hidden>Setup path: setup guide, not a forecast.</p>
+          <div id="take-profit-edge" class="take-profit-edge" hidden></div>
         </div>
         <aside class="trade-drawer ${view.symbolsOpen ? "open" : ""}" id="symbol-drawer">
           <div class="drawer-head"><h2>Symbols</h2><button type="button" class="ghost-btn" data-close="symbols">Close</button></div>
@@ -384,6 +478,7 @@ export function createTradeView(root, helpers) {
           <div class="entry-price"><span>${entry.kind}</span><b>${entry.text}</b></div>
           <div class="stop-price"><span>Stop</span><b>${helpers.num(plan.stop)}</b></div>
           <div class="invalid-price"><span>Invalidation</span><b>${helpers.num(plan.invalidation)}</b></div>
+          <div class="target-price"><span>Take profit</span><b>${helpers.num(plan.target)}</b></div>
         </div>
       ` : `<p class="skip-line">${loading ? "Loading live prices." : `${detail.status}: ${detail.reason || signal.reason || "No entry rule is active."}`}</p>`;
       strip.innerHTML = `
@@ -458,6 +553,9 @@ export function createTradeView(root, helpers) {
           status.textContent = row.status;
         }
       });
+    },
+    currentSymbol() {
+      return view.symbol;
     },
     leave() {
       closeStream();
