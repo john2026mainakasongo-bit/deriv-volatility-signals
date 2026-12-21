@@ -218,6 +218,74 @@ test("watching short is invalidated when price trades through invalidation", () 
   assert.equal(result.status, "invalidated");
 });
 
+test("watching setup stays open when price leaves the zone but has not hit invalidation or the stop", () => {
+  const m15 = seriesFromTurns([140, 120, 130, 110, 122, 100, 112, 104], 900, END);
+  const m5 = seriesFromTurns([120, 110, 116, 106, 112, 102, 108, 105], 300, END);
+  const m1 = seriesFromTurns([105, 104, 103.5, 103, 102.5, 102, 101.5], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 101,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "watch-hold-short",
+      status: "watching",
+      plan: {
+        type: "A",
+        direction: "short",
+        invalidation: 110,
+        stop: 112,
+        level: 106,
+        zoneLow: 104,
+        zoneHigh: 108,
+        target: 90,
+        buffer: 0.4,
+        enteredAt: m5.at(-2).time,
+        expiresAt: m5.at(-2).time + 1800,
+      },
+    },
+  });
+  assert.equal(result.status, "watching");
+  assert.equal(result.plan.stop, 112);
+  assert.equal(result.plan.invalidation, 110);
+  assert.equal(result.id, "watch-hold-short");
+});
+
+test("triggered setup stays triggered until price trades through invalidation or the written stop", () => {
+  const m15 = seriesFromTurns([140, 120, 130, 110, 122, 100, 112, 104], 900, END);
+  const m5 = seriesFromTurns([120, 110, 116, 106, 112, 102, 108, 105], 300, END);
+  const m1 = seriesFromTurns([105, 104, 103.5, 103, 102.5, 102, 101.5], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 101,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "trig-hold-short",
+      status: "triggered",
+      reason: "Closed-candle trigger passed and the checklist passed.",
+      plan: {
+        type: "A",
+        direction: "short",
+        invalidation: 110,
+        stop: 112,
+        level: 106,
+        target: 90,
+        enteredAt: m5.at(-2).time,
+      },
+    },
+  });
+  assert.equal(result.status, "triggered");
+  assert.equal(result.plan.stop, 112);
+  assert.equal(result.id, "trig-hold-short");
+});
+
 test("long entry zone stays above the stop and invalidation", () => {
   const plan = clipEntryZone({
     direction: "long",

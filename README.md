@@ -25,6 +25,7 @@ npm test
 - A compact trading view where the chart is the main surface. Watching and triggered setups show entry, stop, invalidation, and take profit. A dashed setup path runs from the latest candle toward the take profit. That path is a setup guide, not a forecast. Skipped symbols show the skip reason.
 - If another symbol triggers while a different chart is open, a small popup names that symbol. Clicking it opens that chart.
 - The alert log records each published setup and its later outcome: target, stop, invalidation, or expiry. The history is not a win rate.
+- A published watching setup stays open until the trigger closes, six setup candles pass, or price trades through invalidation or the written stop. Leaving the location zone does not withdraw the entry.
 - Stop and invalidation written before a triggered alert
 - Type A pullback continuation and Type B range rejection on closed candles
 - Unclear M15 bias is skipped
