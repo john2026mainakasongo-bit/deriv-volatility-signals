@@ -10,6 +10,7 @@ export function createTradeView(root, helpers) {
     priceLines: [],
     detail: null,
     fittedKey: "",
+    scaleMarks: [],
   };
 
   function destroyChart() {
@@ -38,8 +39,8 @@ export function createTradeView(root, helpers) {
         horzLines: { color: "#1c2619" },
       },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: "#31402c" },
-      timeScale: { borderColor: "#31402c", timeVisible: true, secondsVisible: false },
+      rightPriceScale: { borderColor: "#31402c", scaleMargins: { top: 0.12, bottom: 0.1 } },
+      timeScale: { borderColor: "#31402c", timeVisible: true, secondsVisible: false, barSpacing: 9, rightOffset: 6 },
     });
     view.series = view.chart.addSeries(CandlestickSeries, {
       upColor: "#7dcea0",
@@ -47,6 +48,21 @@ export function createTradeView(root, helpers) {
       borderVisible: false,
       wickUpColor: "#7dcea0",
       wickDownColor: "#d27b6c",
+      autoscaleInfoProvider: (original) => {
+        const base = original();
+        if (!base) return base;
+        const span = Math.max(base.priceRange.maxValue - base.priceRange.minValue, Number.EPSILON);
+        const pad = span * 0.06;
+        let minValue = base.priceRange.minValue - pad;
+        let maxValue = base.priceRange.maxValue + pad;
+        for (const price of view.scaleMarks) {
+          if (price >= base.priceRange.minValue - span * 0.25 && price <= base.priceRange.maxValue + span * 0.25) {
+            minValue = Math.min(minValue, price - pad);
+            maxValue = Math.max(maxValue, price + pad);
+          }
+        }
+        return { priceRange: { minValue, maxValue } };
+      },
     });
     view.markers = createSeriesMarkers(view.series, []);
   }
@@ -99,29 +115,30 @@ export function createTradeView(root, helpers) {
 
     for (const line of view.priceLines) view.series.removePriceLine(line);
     view.priceLines = [];
-    const line = (price, color, title, style = 2) => {
+    const plan = detail.plan || {};
+    view.scaleMarks = [plan.level, plan.zoneLow, plan.zoneHigh, plan.stop, plan.invalidation, plan.target, plan.range?.high, plan.range?.low].filter(Number.isFinite);
+    const line = (price, color, style = 2, width = 1) => {
       if (!Number.isFinite(price)) return;
       view.priceLines.push(
         view.series.createPriceLine({
           price,
           color,
-          lineWidth: 1,
+          lineWidth: width,
           lineStyle: style,
-          axisLabelVisible: true,
-          title,
+          axisLabelVisible: false,
+          title: "",
         }),
       );
     };
-    const plan = detail.plan || {};
-    line(plan.zoneHigh, "#d6b15a", "zone high");
-    line(plan.zoneLow, "#d6b15a", "zone low");
-    line(plan.level, "#f0d48a", "level", 0);
-    line(plan.stop, "#e07a5f", "stop", 0);
-    line(plan.invalidation, "#d27b6c", "invalidation");
-    line(plan.target, "#7dcea0", "target");
+    line(plan.zoneHigh, "#d6b15a");
+    line(plan.zoneLow, "#d6b15a");
+    line(plan.level, "#f0d48a", 0, 2);
+    line(plan.stop, "#e07a5f", 0, 2);
+    line(plan.invalidation, "#d27b6c", 2, 2);
+    line(plan.target, "#7dcea0", 2, 2);
     if (plan.range) {
-      line(plan.range.high, "#7eb6d9", "range high");
-      line(plan.range.low, "#7eb6d9", "range low");
+      line(plan.range.high, "#7eb6d9");
+      line(plan.range.low, "#7eb6d9");
     }
 
     const markers = [];
@@ -151,7 +168,12 @@ export function createTradeView(root, helpers) {
     view.markers.setMarkers(markers);
 
     if (view.fittedKey !== fitKey) {
-      view.chart.timeScale().fitContent();
+      const visible = view.tf === "m1" ? 72 : view.tf === "m5" ? 56 : 40;
+      const last = candles.length - 1;
+      view.chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, last - visible),
+        to: last + 4,
+      });
       view.fittedKey = fitKey;
     } else if (previousRange) {
       view.chart.timeScale().setVisibleLogicalRange(previousRange);
@@ -171,7 +193,7 @@ export function createTradeView(root, helpers) {
           <div class="trade-symbol-list">
             ${symbols.map((row) => `
               <button class="trade-symbol ${row.name === view.symbol ? "active" : ""}" data-symbol="${encodeURIComponent(row.name)}">
-                <span>${row.name}</span>
+                <span class="trade-symbol-name">${row.name}</span>
                 <span class="pill ${row.status}">${row.status}</span>
               </button>
             `).join("")}
@@ -196,7 +218,15 @@ export function createTradeView(root, helpers) {
               </div>
             </div>
             <div id="trade-chart" class="trade-chart"></div>
-            <p class="muted">Chart marks come from the current setup. Swings use closed candles only. The rightmost candle may still be forming. This view does not place orders.</p>
+            <div class="mark-legend" aria-label="Chart mark colors">
+              <span><i class="swatch level"></i>Level</span>
+              <span><i class="swatch zone"></i>Zone</span>
+              <span><i class="swatch stop"></i>Stop</span>
+              <span><i class="swatch invalidation"></i>Invalidation</span>
+              <span><i class="swatch target"></i>Target</span>
+              <span><i class="swatch swing"></i>Swing</span>
+            </div>
+            <p class="muted">Latest candles are shown first. Drag to pan, scroll to zoom. Marks use closed candles. This view does not place orders.</p>
           </div>
           <div class="trade-side">
             <div class="panel" id="trade-marks"></div>
@@ -231,13 +261,16 @@ export function createTradeView(root, helpers) {
 
   function renderMarks(detail) {
     const marks = setupMarks(detail);
+    const planMarks = marks.filter((mark) => mark.kind !== "swing");
+    const swingMarks = marks.filter((mark) => mark.kind === "swing");
     const marksEl = root.querySelector("#trade-marks");
     const setupEl = root.querySelector("#trade-setup");
     const signal = detail.signal || {};
     if (marksEl) {
       marksEl.innerHTML = `
         <h3>Setup marks</h3>
-        ${marks.length ? `<ul class="mark-list">${marks.map((mark) => `<li><span>${mark.name}</span><b>${helpers.num(mark.price)}</b></li>`).join("")}</ul>` : `<p class="muted">No setup marks yet. Bias or location is not ready.</p>`}
+        ${planMarks.length ? `<ul class="mark-list">${planMarks.map((mark) => `<li><span>${mark.name}</span><b>${helpers.num(mark.price)}</b></li>`).join("")}</ul>` : `<p class="muted">No setup marks yet. Bias or location is not ready.</p>`}
+        ${swingMarks.length ? `<details class="swing-details"><summary>Recent swings</summary><ul class="mark-list">${swingMarks.map((mark) => `<li><span>${mark.name}</span><b>${helpers.num(mark.price)}</b></li>`).join("")}</ul></details>` : ""}
       `;
     }
     if (setupEl) {

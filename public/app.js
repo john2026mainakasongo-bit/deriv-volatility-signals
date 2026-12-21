@@ -13,6 +13,7 @@ function route() {
   const hash = location.hash.replace(/^#/, "") || "/";
   const onTrade = hash === "/trade" || hash.startsWith("/trade/");
   document.body.classList.toggle("trade-mode", onTrade);
+  if (state.snapshot) setBanner(state.snapshot);
   document.querySelectorAll("nav a").forEach((link) => {
     const nav = link.dataset.nav;
     link.classList.toggle(
@@ -66,7 +67,10 @@ function setBanner(snapshot) {
   const live = snapshot.feedSummary.liveCount;
   const demo = snapshot.feedSummary.demoCount;
   banner.hidden = false;
-  banner.innerHTML = `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${demo} symbols use a labeled demo feed because those names are not on the public feed available here and no MT5 credentials are configured. Live prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
+  const onTrade = (location.hash || "").includes("/trade");
+  banner.innerHTML = onTrade
+    ? `<strong>${live} live</strong> · <strong>${demo} demo</strong> · Live prices are not a Kenya MT5 login. Alerts only.`
+    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${demo} symbols use a labeled demo feed because those names are not on the public feed available here and no MT5 credentials are configured. Live prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
 }
 
 async function loadSnapshot() {
