@@ -1,12 +1,31 @@
+import { createTradeView } from "./trade.js";
+
 const app = document.getElementById("app");
 const banner = document.getElementById("banner");
 const state = { snapshot: null, filter: "all", chartTf: "m5" };
+const tradeView = createTradeView(app, {
+  num,
+  pill,
+  feedPill,
+});
 
 function route() {
   const hash = location.hash.replace(/^#/, "") || "/";
+  const onTrade = hash === "/trade" || hash.startsWith("/trade/");
+  document.body.classList.toggle("trade-mode", onTrade);
+  if (state.snapshot) setBanner(state.snapshot);
   document.querySelectorAll("nav a").forEach((link) => {
-    link.classList.toggle("active", link.getAttribute("href") === `#${hash}` || (hash.startsWith("/symbol/") && link.dataset.nav === "overview"));
+    const nav = link.dataset.nav;
+    link.classList.toggle(
+      "active",
+      link.getAttribute("href") === `#${hash}` ||
+        (hash.startsWith("/symbol/") && nav === "overview") ||
+        (onTrade && nav === "trade"),
+    );
   });
+  if (!onTrade) tradeView.leave();
+  if (hash.startsWith("/trade/")) return tradeView.show(state.snapshot, decodeURIComponent(hash.slice("/trade/".length)));
+  if (hash === "/trade") return tradeView.show(state.snapshot);
   if (hash.startsWith("/symbol/")) return renderSymbol(decodeURIComponent(hash.slice("/symbol/".length)));
   if (hash === "/alerts") return renderAlerts();
   if (hash === "/rules") return renderRules();
@@ -48,13 +67,21 @@ function setBanner(snapshot) {
   const live = snapshot.feedSummary.liveCount;
   const demo = snapshot.feedSummary.demoCount;
   banner.hidden = false;
-  banner.innerHTML = `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${demo} symbols use a labeled demo feed because those names are not on the public feed available here and no MT5 credentials are configured. Live prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
+  const onTrade = (location.hash || "").includes("/trade");
+  banner.innerHTML = onTrade
+    ? `<strong>${live} live</strong> · <strong>${demo} demo</strong> · Live prices are not a Kenya MT5 login. Alerts only.`
+    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${demo} symbols use a labeled demo feed because those names are not on the public feed available here and no MT5 credentials are configured. Live prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
 }
 
 async function loadSnapshot() {
   const res = await fetch("/api/snapshot");
   state.snapshot = await res.json();
   setBanner(state.snapshot);
+  const hash = location.hash.replace(/^#/, "") || "/";
+  if ((hash === "/trade" || hash.startsWith("/trade/")) && app.dataset.mode === "trade") {
+    const symbol = hash.startsWith("/trade/") ? decodeURIComponent(hash.slice("/trade/".length)) : null;
+    return tradeView.show(state.snapshot, symbol);
+  }
   route();
 }
 
@@ -90,7 +117,7 @@ function renderOverview() {
         <tbody>
           ${rows.map((row) => `
             <tr>
-              <td><a href="#/symbol/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
+              <td><a href="#/trade/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
               <td>${feedPill(row.feed)}</td>
               <td>${num(row.price)}</td>
               <td>${row.bias || "—"}</td>
@@ -121,7 +148,7 @@ async function renderSymbol(name) {
   const detail = await res.json();
   const signal = detail.signal || {};
   app.innerHTML = `
-    <p><a href="#/">← All 25 symbols</a></p>
+    <p><a href="#/">← All 25 symbols</a> · <a href="#/trade/${encodeURIComponent(detail.name)}">Open trading view</a></p>
     <section class="detail-grid">
       <div class="panel">
         <div class="tf">
