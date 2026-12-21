@@ -11,7 +11,7 @@ npm install
 npm start
 ```
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787).
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The trading view is at [http://127.0.0.1:8787/#/trade](http://127.0.0.1:8787/#/trade).
 
 ```bash
 npm test
@@ -22,6 +22,7 @@ npm test
 - All 25 symbol names, exact MT5-style spelling
 - Signal status: watching, triggered, expired, invalidated, skipped
 - Chart context on bias M15, setup M5, and trigger M1
+- A trading view with candlesticks and setup marks: swings, location zone, stop, invalidation, target, and trigger candle
 - Stop and invalidation written before a triggered alert
 - Type A pullback continuation and Type B range rejection on closed candles
 - Unclear M15 bias is skipped

@@ -1,6 +1,6 @@
 import { applyTick, median } from "./candles.js";
 import { advanceDemoBook, createDemoBook, forceInvalidationPrice, seedPrior } from "./demo.js";
-import { evaluateSymbol, publicSignal } from "./engine.js";
+import { evaluateSymbol, findSwings, publicSignal } from "./engine.js";
 import { LiveFeed } from "./live.js";
 import { FEED_NOTES, SYMBOLS } from "./symbols.js";
 
@@ -303,9 +303,10 @@ export class SignalStore {
     return {
       ...this.snapshot().symbols.find((row) => row.name === name),
       chart: evaluation?.chart || { m1: [], m5: [], m15: [], forming: {} },
+      series: state.series,
       swings: {
-        m15: evaluation?.bias?.swings || { highs: [], lows: [] },
-        m5: evaluation?.plan?.swings || { highs: [], lows: [] },
+        m15: evaluation?.bias?.swings || findSwings(evaluation?.chart?.m15 || []),
+        m5: findSwings(evaluation?.chart?.m5 || []),
       },
       plan: evaluation?.plan || null,
       riskNotes: evaluation?.riskNotes || [],
