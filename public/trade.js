@@ -39,12 +39,25 @@ export function createTradeView(root, helpers) {
   function entryOf(detail) {
     const plan = detail.plan || {};
     if (Number.isFinite(plan.triggerCandle?.close)) {
-      return { price: plan.triggerCandle.close, kind: "Entry", time: plan.triggerCandle.time };
+      return {
+        price: plan.triggerCandle.close,
+        kind: "Entry",
+        time: plan.triggerCandle.time,
+        text: helpers.num(plan.triggerCandle.close),
+      };
+    }
+    if (detail.status === "watching" && Number.isFinite(plan.zoneLow) && Number.isFinite(plan.zoneHigh)) {
+      return {
+        price: Number.isFinite(plan.level) ? plan.level : null,
+        kind: "Entry zone",
+        time: null,
+        text: `${helpers.num(plan.zoneLow)} – ${helpers.num(plan.zoneHigh)}`,
+      };
     }
     if ((detail.status === "watching" || detail.status === "triggered") && Number.isFinite(plan.level)) {
-      return { price: Number.isFinite(detail.price) ? detail.price : plan.level, kind: detail.status === "triggered" ? "Entry" : "Entry zone", time: null };
+      return { price: plan.level, kind: detail.status === "triggered" ? "Entry" : "Entry zone", time: null, text: helpers.num(plan.level) };
     }
-    return { price: null, kind: "Entry", time: null };
+    return { price: null, kind: "Entry", time: null, text: "—" };
   }
 
   function ensureChart() {
@@ -110,7 +123,7 @@ export function createTradeView(root, helpers) {
     const active = ACTIVE.includes(detail.status);
     const plan = active ? (detail.plan || {}) : {};
     const entry = active ? entryOf(detail) : { price: null, kind: "Entry", time: null };
-    view.scaleMarks = [entry.price, plan.stop, plan.invalidation].filter(Number.isFinite);
+    view.scaleMarks = [entry.price, plan.zoneLow, plan.zoneHigh, plan.stop, plan.invalidation].filter(Number.isFinite);
 
     const line = (price, color, style, width) => {
       if (!Number.isFinite(price)) return;
@@ -227,7 +240,7 @@ export function createTradeView(root, helpers) {
     const plan = active ? (view.detail.plan || {}) : {};
     const entry = active ? entryOf(view.detail) : { price: null, kind: "Entry", time: null };
     const items = [
-      { key: "entry", text: entry.kind, price: entry.price, color: "#f0d48a" },
+      { key: "entry", text: entry.kind === "Entry zone" ? "Level" : entry.kind, price: entry.price, color: "#f0d48a" },
       { key: "stop", text: "Stop", price: plan.stop, color: "#e07a5f" },
       { key: "invalidation", text: "Invalidation", price: plan.invalidation, color: "#d27b6c" },
     ].filter((item) => Number.isFinite(item.price));
@@ -367,7 +380,7 @@ export function createTradeView(root, helpers) {
     if (strip) {
       const prices = active ? `
         <div class="entry-prices">
-          <div class="entry-price"><span>${entry.kind}</span><b>${helpers.num(entry.price)}</b></div>
+          <div class="entry-price"><span>${entry.kind}</span><b>${entry.text}</b></div>
           <div class="stop-price"><span>Stop</span><b>${helpers.num(plan.stop)}</b></div>
           <div class="invalid-price"><span>Invalidation</span><b>${helpers.num(plan.invalidation)}</b></div>
         </div>
