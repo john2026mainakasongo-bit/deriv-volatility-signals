@@ -20,6 +20,10 @@ export class SignalStore {
     this.startedAt = Date.now();
     this.liveReady = false;
     this.liveError = null;
+    this.priorityName = null;
+    this.updateListeners = new Set();
+    this.refreshing = false;
+    this.loadingLive = new Set();
     for (const symbol of SYMBOLS) {
       this.symbols.set(symbol.name, {
         symbol,
@@ -34,6 +38,8 @@ export class SignalStore {
         evaluation: null,
         signal: null,
         demoBook: null,
+        seriesRevision: 0,
+        loaded: !symbol.apiCode,
       });
     }
     this.live.onTick((tick) => this.#onTick(tick));
@@ -46,10 +52,33 @@ export class SignalStore {
     }
     this.#evaluateAll();
     this.live.connect();
-    await this.#loadLive();
-    this.#evaluateAll();
     setInterval(() => this.#tickDemoAndEvaluate(), 1000);
     setInterval(() => this.#refreshLiveCandles(), 30000);
+    await this.#loadLive();
+    this.#evaluateAll();
+  }
+
+  watch(name) {
+    if (!this.symbols.has(name)) return;
+    this.priorityName = name;
+    const state = this.symbols.get(name);
+    if (state.symbol.apiCode && !state.loaded && state.feedKind !== "demo-fallback") {
+      this.#loadOneLive(state).catch((error) => {
+        this.liveError = error.message || String(error);
+      });
+    }
+  }
+
+  onUpdate(listener) {
+    this.updateListeners.add(listener);
+    return () => this.updateListeners.delete(listener);
+  }
+
+  #emit(name, kind) {
+    if (!this.updateListeners.size) return;
+    const payload = kind === "tick" ? this.tickUpdate(name) : this.detail(name);
+    if (!payload) return;
+    for (const listener of this.updateListeners) listener({ kind, name, payload });
   }
 
   #loadDemo(state, now) {
@@ -62,48 +91,115 @@ export class SignalStore {
     state.spread = book.spread;
     state.spreadHistory = Array.from({ length: 12 }, () => book.spread);
     state.feedKind = "demo";
+    state.loaded = true;
+    state.seriesRevision += 1;
   }
 
-  async #loadLive() {
+  #orderedLiveStates() {
     const liveStates = [...this.symbols.values()].filter((state) => state.symbol.apiCode);
-    for (const state of liveStates) {
-      try {
-        const code = state.symbol.apiCode;
-        const [m1, m5, m15] = await Promise.all([
-          this.live.candles(code, "m1"),
-          this.live.candles(code, "m5"),
-          this.live.candles(code, "m15"),
-        ]);
-        if (m1.length < 20 || m5.length < 20 || m15.length < 20) {
-          throw new Error("Not enough live candles");
-        }
-        state.series = { m1, m5, m15 };
-        state.price = m1.at(-1).close;
-        state.feedKind = "live";
-        await this.live.subscribe(code);
-        this.liveReady = true;
-      } catch (error) {
-        this.liveError = error.message || String(error);
-        this.#loadDemo(state, nowSec());
-        state.feedKind = "demo-fallback";
+    liveStates.sort((a, b) => {
+      if (a.symbol.name === this.priorityName) return -1;
+      if (b.symbol.name === this.priorityName) return 1;
+      return 0;
+    });
+    return liveStates;
+  }
+
+  async #loadOneLive(state) {
+    if (state.feedKind === "live" && state.loaded) return;
+    if (this.loadingLive.has(state.symbol.name)) return;
+    this.loadingLive.add(state.symbol.name);
+    try {
+      const code = state.symbol.apiCode;
+      const [m1, m5, m15] = await Promise.all([
+        this.live.candles(code, "m1"),
+        this.live.candles(code, "m5"),
+        this.live.candles(code, "m15"),
+      ]);
+      if (m1.length < 20 || m5.length < 20 || m15.length < 20) {
+        throw new Error("Not enough live candles");
       }
+      state.series = { m1, m5, m15 };
+      state.price = m1.at(-1).close;
+      state.feedKind = "live";
+      state.loaded = true;
+      state.seriesRevision += 1;
+      await this.live.subscribe(code);
+      this.liveReady = true;
+      this.#evaluateState(state);
+      this.#emit(state.symbol.name, "state");
+    } catch (error) {
+      this.liveError = error.message || String(error);
+      this.#loadDemo(state, nowSec());
+      state.feedKind = "demo-fallback";
+      this.#evaluateState(state);
+      this.#emit(state.symbol.name, "state");
+    } finally {
+      this.loadingLive.delete(state.symbol.name);
     }
   }
 
-  async #refreshLiveCandles() {
-    for (const state of this.symbols.values()) {
-      if (state.feedKind !== "live" || !state.symbol.apiCode) continue;
-      try {
-        const code = state.symbol.apiCode;
-        const [m1, m5, m15] = await Promise.all([
-          this.live.candles(code, "m1", 140),
-          this.live.candles(code, "m5", 140),
-          this.live.candles(code, "m15", 140),
-        ]);
-        state.series = { m1, m5, m15 };
-      } catch (error) {
-        this.liveError = error.message || String(error);
+  async #loadLive() {
+    const pending = this.#orderedLiveStates();
+    const workers = Array.from({ length: 4 }, async () => {
+      while (pending.length) {
+        pending.sort((a, b) => {
+          if (a.symbol.name === this.priorityName) return -1;
+          if (b.symbol.name === this.priorityName) return 1;
+          return 0;
+        });
+        const state = pending.shift();
+        if (state) await this.#loadOneLive(state);
       }
+    });
+    await Promise.all(workers);
+  }
+
+  #mergeHistory(previous, incoming) {
+    if (!incoming.length) return previous;
+    if (!previous.length) return incoming;
+    const lastPrev = previous.at(-1);
+    const lastNext = incoming.at(-1);
+    if (lastPrev.time === lastNext.time) {
+      incoming[incoming.length - 1] = {
+        time: lastNext.time,
+        open: lastNext.open,
+        high: Math.max(lastNext.high, lastPrev.high),
+        low: Math.min(lastNext.low, lastPrev.low),
+        close: lastPrev.close,
+      };
+    } else if (lastPrev.time > lastNext.time) {
+      return previous;
+    }
+    return incoming;
+  }
+
+  async #refreshLiveCandles() {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      for (const state of this.#orderedLiveStates()) {
+        if (state.feedKind !== "live" || !state.symbol.apiCode || !state.loaded) continue;
+        try {
+          const code = state.symbol.apiCode;
+          const [m1, m5, m15] = await Promise.all([
+            this.live.candles(code, "m1", 140),
+            this.live.candles(code, "m5", 140),
+            this.live.candles(code, "m15", 140),
+          ]);
+          state.series = {
+            m1: this.#mergeHistory(state.series.m1, m1),
+            m5: this.#mergeHistory(state.series.m5, m5),
+            m15: this.#mergeHistory(state.series.m15, m15),
+          };
+          state.seriesRevision += 1;
+          if (state.symbol.name === this.priorityName) this.#emit(state.symbol.name, "state");
+        } catch (error) {
+          this.liveError = error.message || String(error);
+        }
+      }
+    } finally {
+      this.refreshing = false;
     }
   }
 
@@ -128,6 +224,7 @@ export class SignalStore {
       m5: applyTick(state.series.m5, 300, epoch, price),
       m15: applyTick(state.series.m15, 900, epoch, price),
     };
+    if (state.symbol.name === this.priorityName) this.#emit(state.symbol.name, "tick");
   }
 
   #tickDemoAndEvaluate() {
@@ -143,13 +240,30 @@ export class SignalStore {
       state.spread = book.spread;
       state.spreadHistory.push(book.spread);
       if (state.spreadHistory.length > 40) state.spreadHistory.shift();
+      if (state.symbol.name === this.priorityName) this.#emit(state.symbol.name, "tick");
     }
     this.#evaluateAll();
   }
 
   #evaluateAll() {
+    for (const state of this.symbols.values()) this.#evaluateState(state);
+  }
+
+  #evaluateState(state) {
+    if (state.symbol.apiCode && !state.loaded && state.feedKind !== "demo-fallback") {
+      const feed = this.#feedInfo(state);
+      state.signal = {
+        status: "scanning",
+        reason: "Loading live prices.",
+        feed: feed.kind,
+        feedLabel: feed.label,
+        label: "price-rule event",
+        price: state.price,
+      };
+      return;
+    }
     const now = nowSec();
-    for (const state of this.symbols.values()) {
+    {
       let evaluation = evaluateSymbol({
         m1: state.series.m1,
         m5: state.series.m5,
@@ -201,6 +315,7 @@ export class SignalStore {
       }
 
       const previousStatus = state.evaluation?.status;
+      const previousReason = state.evaluation?.reason;
       state.evaluation = evaluation;
       if (evaluation.status === "watching" || evaluation.status === "triggered" || evaluation.status === "expired" || evaluation.status === "invalidated") {
         state.prior = {
@@ -235,6 +350,12 @@ export class SignalStore {
           label: "price-rule event",
         });
         this.alerts = this.alerts.slice(0, 200);
+      }
+      if (
+        state.symbol.name === this.priorityName &&
+        (previousStatus !== evaluation.status || previousReason !== evaluation.reason)
+      ) {
+        this.#emit(state.symbol.name, "state");
       }
     }
   }
@@ -271,7 +392,6 @@ export class SignalStore {
         direction: state.signal?.direction || null,
         entryType: state.signal?.entryType || null,
         bias: state.signal?.bias?.state || null,
-        signal: state.signal,
       };
     });
     const liveCount = rows.filter((row) => row.feed === "live").length;
@@ -302,6 +422,7 @@ export class SignalStore {
     const evaluation = state.evaluation;
     return {
       ...this.snapshot().symbols.find((row) => row.name === name),
+      signal: state.signal,
       chart: evaluation?.chart || { m1: [], m5: [], m15: [], forming: {} },
       series: state.series,
       swings: {
@@ -311,6 +432,28 @@ export class SignalStore {
       plan: evaluation?.plan || null,
       riskNotes: evaluation?.riskNotes || [],
       medianSpread: median(state.spreadHistory),
+      seriesRevision: state.seriesRevision,
+      loaded: state.loaded,
+    };
+  }
+
+  tickUpdate(name) {
+    const state = this.symbols.get(name);
+    if (!state) return null;
+    return {
+      name,
+      price: state.price,
+      bid: state.bid,
+      ask: state.ask,
+      status: state.signal?.status || "scanning",
+      reason: state.signal?.reason || "",
+      last: {
+        m1: state.series.m1.at(-1) || null,
+        m5: state.series.m5.at(-1) || null,
+        m15: state.series.m15.at(-1) || null,
+      },
+      seriesRevision: state.seriesRevision,
+      loaded: state.loaded,
     };
   }
 }

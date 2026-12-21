@@ -79,8 +79,8 @@ async function loadSnapshot() {
   setBanner(state.snapshot);
   const hash = location.hash.replace(/^#/, "") || "/";
   if ((hash === "/trade" || hash.startsWith("/trade/")) && app.dataset.mode === "trade") {
-    const symbol = hash.startsWith("/trade/") ? decodeURIComponent(hash.slice("/trade/".length)) : null;
-    return tradeView.show(state.snapshot, symbol);
+    tradeView.sync(state.snapshot);
+    return;
   }
   route();
 }

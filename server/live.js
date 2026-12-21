@@ -12,6 +12,9 @@ export class LiveFeed {
     this.lastError = null;
     this.tickHandlers = new Set();
     this.reconnectTimer = null;
+    this.subscribed = new Set();
+    this.pingTimer = null;
+    this.lastMessageAt = 0;
   }
 
   onTick(handler) {
@@ -27,10 +30,18 @@ export class LiveFeed {
     ws.on("open", () => {
       this.connected = true;
       this.lastError = null;
+      this.lastMessageAt = Date.now();
+      this.#startPing();
+      for (const code of this.subscribed) {
+        this.request({ ticks: code, subscribe: 1 }).catch((error) => {
+          this.lastError = error.message || String(error);
+        });
+      }
     });
     ws.on("message", (raw) => this.#onMessage(String(raw)));
     ws.on("close", () => {
       this.connected = false;
+      this.#stopPing();
       this.#rejectAll("Live feed closed");
       this.#scheduleReconnect();
     });
@@ -38,6 +49,23 @@ export class LiveFeed {
       this.lastError = error.message || String(error);
       this.connected = false;
     });
+  }
+
+  #startPing() {
+    this.#stopPing();
+    this.pingTimer = setInterval(() => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (this.lastMessageAt && Date.now() - this.lastMessageAt > 45000) {
+        this.ws.close();
+        return;
+      }
+      this.ws.send(JSON.stringify({ ping: 1 }));
+    }, 20000);
+  }
+
+  #stopPing() {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
   }
 
   #scheduleReconnect() {
@@ -54,6 +82,7 @@ export class LiveFeed {
   }
 
   #onMessage(raw) {
+    this.lastMessageAt = Date.now();
     let msg;
     try {
       msg = JSON.parse(raw);
@@ -121,6 +150,7 @@ export class LiveFeed {
   }
 
   async subscribe(code) {
+    this.subscribed.add(code);
     await this.request({ ticks: code, subscribe: 1 });
   }
 }

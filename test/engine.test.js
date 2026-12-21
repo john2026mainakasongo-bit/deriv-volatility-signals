@@ -153,3 +153,25 @@ test("setup close beyond invalidation marks the alert invalidated", () => {
   });
   assert.equal(result.status, "invalidated");
 });
+
+test("watching setup is invalidated when price trades through the written stop", () => {
+  const m15 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 900, END);
+  const m5 = seriesFromTurns([120, 130, 124, 136, 128, 140, 130, 133], 300, END);
+  const m1 = seriesFromTurns([133, 132, 131, 130, 129, 128, 127], 60, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    price: 98.5,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+    prior: {
+      id: "watch-stop-1",
+      status: "watching",
+      plan: { direction: "long", invalidation: 100, stop: 99, level: 104, enteredAt: m5.at(-2).time },
+    },
+  });
+  assert.equal(result.status, "invalidated");
+  assert.equal(result.plan.stop, 99);
+});

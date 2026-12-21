@@ -391,7 +391,7 @@ export function evaluateSymbol(input) {
   const cost = spreadCheck(spread, spreadHistory);
 
   if (prior && (prior.status === "watching" || prior.status === "triggered") && prior.plan) {
-    if (setupClosedBeyond(m5, prior.plan) || (prior.status === "triggered" && stopHit(price, prior.plan))) {
+    if (setupClosedBeyond(m5, prior.plan) || stopHit(price, prior.plan)) {
       return result("invalidated", "Setup close beyond invalidation, or price traded through the written stop.", {
         chart,
         price,
