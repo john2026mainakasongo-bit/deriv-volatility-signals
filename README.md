@@ -34,8 +34,9 @@ npm test
 No MT5 login or Deriv account credentials are configured.
 
 - **Live public feed:** names that the public Deriv Options WebSocket returns without credentials. These quotes are not a Kenya MT5 Market Watch export. Kenya account availability remains unconfirmed.
-- **Demo feed:** names absent from that public feed. The UI labels those rows as demo.
-- If a live request fails, that symbol switches to a labeled demo fallback.
+- **Deriv chart quote:** names the public options feed rejects, including Volatility 5 Index. Those prices come from TradingView’s Deriv chart symbols. The UI labels them as TradingView Deriv chart quotes, not an MT5 login.
+- **Demo feed:** used only when neither public source returns a quote. The UI labels those rows as demo.
+- If a live or chart request fails, that symbol switches to a labeled demo fallback.
 
 The classic host `ws.derivws.com` is not used. From the build environment it returned HTTP 530.
 

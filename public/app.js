@@ -59,18 +59,19 @@ function pill(status) {
 }
 
 function feedPill(feed) {
-  const label = feed === "live" ? "live public feed" : feed === "demo-fallback" ? "demo fallback" : "demo feed";
+  const label = feed === "live" ? "live public feed" : feed === "chart" ? "Deriv chart quote" : feed === "demo-fallback" ? "demo fallback" : "demo feed";
   return `<span class="pill ${feed}">${label}</span>`;
 }
 
 function setBanner(snapshot) {
   const live = snapshot.feedSummary.liveCount;
+  const chart = snapshot.feedSummary.chartCount || 0;
   const demo = snapshot.feedSummary.demoCount;
   banner.hidden = false;
   const onTrade = (location.hash || "").includes("/trade");
   banner.innerHTML = onTrade
-    ? `<strong>${live} live</strong> · <strong>${demo} demo</strong> · Live prices are not a Kenya MT5 login. Alerts only.`
-    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${demo} symbols use a labeled demo feed because those names are not on the public feed available here and no MT5 credentials are configured. Live prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
+    ? `<strong>${live} live</strong> · <strong>${chart} Deriv chart quotes</strong> · <strong>${demo} demo</strong> · These prices are not a Kenya MT5 login. Alerts only.`
+    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${chart} symbols use TradingView quotes for the Deriv chart, because the public options feed does not list those names. ${demo} symbols use a labeled demo feed. These prices are not a Kenya MT5 login. ${snapshot.kenyaNote}`;
 }
 
 async function loadSnapshot() {
@@ -120,7 +121,7 @@ function renderOverview() {
             <tr>
               <td><a href="#/trade/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
               <td>${feedPill(row.feed)}</td>
-              <td>${row.feed === "live" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
+              <td>${row.feed === "live" || row.feed === "chart" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
               <td>${row.bias || "—"}</td>
               <td>${pill(row.status)}</td>
               <td>${row.entryType || "—"}<div class="muted">${row.direction || ""}</div></td>

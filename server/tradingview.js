@@ -1,0 +1,197 @@
+import WebSocket from "ws";
+
+const TV_URL = "wss://data.tradingview.com/socket.io/websocket";
+const RESOLUTION = { m1: "1", m5: "5", m15: "15" };
+
+function wrap(message) {
+  const payload = JSON.stringify(message);
+  return `~m~${payload.length}~m~${payload}`;
+}
+
+function packets(raw) {
+  const text = String(raw);
+  const out = [];
+  const marks = /~m~\d+~m~/g;
+  const starts = [];
+  let match;
+  while ((match = marks.exec(text))) starts.push({ index: match.index, end: marks.lastIndex });
+  for (let i = 0; i < starts.length; i += 1) {
+    const body = text.slice(starts[i].end, starts[i + 1]?.index ?? text.length);
+    if (body.startsWith("~h~")) out.push(body);
+    else {
+      try {
+        out.push(JSON.parse(body));
+      } catch {
+        // Ignore a partial frame. The next message will carry a later quote.
+      }
+    }
+  }
+  return out;
+}
+
+function barsFrom(packet, seriesId) {
+  const rows = packet?.p?.[1]?.[seriesId]?.s;
+  if (!Array.isArray(rows)) return [];
+  return rows.map((bar) => ({
+    time: bar.v[0],
+    open: Number(bar.v[1]),
+    high: Number(bar.v[2]),
+    low: Number(bar.v[3]),
+    close: Number(bar.v[4]),
+  })).filter((bar) => Number.isFinite(bar.time) && Number.isFinite(bar.close));
+}
+
+export class TradingViewFeed {
+  constructor() {
+    this.ws = null;
+    this.connected = false;
+    this.lastError = null;
+    this.quoteHandlers = new Set();
+    this.subscribed = new Set();
+    this.pendingSeries = new Map();
+    this.seriesSeq = 1;
+    this.seriesChain = Promise.resolve();
+    this.latestQuotes = new Map();
+    this.reconnectTimer = null;
+    this.chartSession = "cs_deriv_chart";
+    this.quoteSession = "qs_deriv_chart";
+  }
+
+  onQuote(handler) {
+    this.quoteHandlers.add(handler);
+  }
+
+  connect() {
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
+    const ws = new WebSocket(TV_URL, { headers: { Origin: "https://www.tradingview.com" } });
+    this.ws = ws;
+    ws.on("open", () => {
+      this.connected = true;
+      this.lastError = null;
+      this.#send("set_auth_token", ["unauthorized_user_token"]);
+      this.#send("chart_create_session", [this.chartSession, ""]);
+      this.#send("quote_create_session", [this.quoteSession]);
+      this.#send("quote_set_fields", [this.quoteSession, "lp", "bid", "ask", "lp_time", "short_name"]);
+      for (const symbol of this.subscribed) this.#send("quote_add_symbols", [this.quoteSession, symbol]);
+    });
+    ws.on("message", (raw) => this.#onMessage(raw));
+    ws.on("close", () => {
+      this.connected = false;
+      this.#rejectSeries("Chart quote feed closed");
+      this.#scheduleReconnect();
+    });
+    ws.on("error", (error) => {
+      this.lastError = error.message || String(error);
+      this.connected = false;
+    });
+  }
+
+  #send(method, params) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(wrap({ m: method, p: params }));
+  }
+
+  #scheduleReconnect() {
+    if (this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, 4000);
+  }
+
+  #rejectSeries(message) {
+    for (const [, pending] of this.pendingSeries) pending.reject(new Error(message));
+    this.pendingSeries.clear();
+  }
+
+  #onMessage(raw) {
+    for (const packet of packets(raw)) {
+      if (typeof packet === "string" && packet.startsWith("~h~")) {
+        if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(`~m~${packet.length}~m~${packet}`);
+        continue;
+      }
+      if (packet?.m === "qsd") {
+        const row = packet.p?.[1];
+        const values = row?.v || {};
+        if (row?.s === "error" || !row?.n) continue;
+        const previous = this.latestQuotes.get(row.n) || {};
+        const quote = {
+          symbol: row.n,
+          quote: Number.isFinite(Number(values.lp))
+            ? Number(values.lp)
+            : Number.isFinite(Number(values.bid))
+              ? Number(values.bid)
+              : previous.quote,
+          bid: Number.isFinite(Number(values.bid)) ? Number(values.bid) : previous.bid,
+          ask: Number.isFinite(Number(values.ask)) ? Number(values.ask) : previous.ask,
+          epoch: Number(values.lp_time) || previous.epoch || Math.floor(Date.now() / 1000),
+        };
+        this.latestQuotes.set(row.n, quote);
+        if (!Number.isFinite(quote.quote)) continue;
+        for (const handler of this.quoteHandlers) handler(quote);
+      }
+      if (packet?.m === "timescale_update" || packet?.m === "du") {
+        for (const [id, pending] of this.pendingSeries) {
+          const bars = barsFrom(packet, id);
+          if (!bars.length) continue;
+          this.pendingSeries.delete(id);
+          pending.resolve(bars);
+        }
+      }
+      if (packet?.m === "symbol_error" || packet?.m === "series_error" || packet?.m === "critical_error") {
+        const message = JSON.stringify(packet.p || packet).slice(0, 180);
+        this.lastError = message;
+        this.#rejectSeries(message);
+      }
+    }
+  }
+
+  async #ready() {
+    this.connect();
+    const started = Date.now();
+    while (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      if (Date.now() - started > 12000) throw new Error("Chart quote feed did not connect");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  candles(tvSymbol, timeframe, count = 140) {
+    const run = this.seriesChain.then(() => this.#candlesNow(tvSymbol, timeframe, count));
+    this.seriesChain = run.catch(() => {});
+    return run;
+  }
+
+  async #candlesNow(tvSymbol, timeframe, count) {
+    await this.#ready();
+    const id = `s${this.seriesSeq}`;
+    this.seriesSeq += 1;
+    const symbolId = `sym_${id}`;
+    const bars = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingSeries.delete(id);
+        reject(new Error("Chart candle request timed out"));
+      }, 15000);
+      this.pendingSeries.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      this.#send("resolve_symbol", [this.chartSession, symbolId, `DERIV:${tvSymbol}`]);
+      this.#send("create_series", [this.chartSession, id, id, symbolId, RESOLUTION[timeframe], count]);
+    });
+    this.#send("remove_series", [this.chartSession, id]);
+    return bars;
+  }
+
+  async subscribe(tvSymbol) {
+    const symbol = `DERIV:${tvSymbol}`;
+    this.subscribed.add(symbol);
+    await this.#ready();
+    this.#send("quote_add_symbols", [this.quoteSession, symbol]);
+  }
+}
