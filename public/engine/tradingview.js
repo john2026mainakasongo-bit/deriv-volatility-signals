@@ -1,4 +1,4 @@
-import WebSocket from "ws";
+import { openSocket, SOCKET_CONNECTING, SOCKET_OPEN } from "./socket.js";
 import { resolutionMap } from "./timeframes.js";
 
 const TV_URL = "wss://data.tradingview.com/socket.io/websocket";
@@ -62,9 +62,19 @@ export class TradingViewFeed {
     this.quoteHandlers.add(handler);
   }
 
+  #endpoint() {
+    const inNode = typeof process !== "undefined" && process.versions?.node;
+    if (inNode) return { url: TV_URL, headers: { Origin: "https://www.tradingview.com" } };
+    const host = globalThis.location?.host;
+    if (!host) return { url: TV_URL };
+    const proto = globalThis.location?.protocol === "https:" ? "wss:" : "ws:";
+    return { url: `${proto}//${host}/api/chart-feed` };
+  }
+
   connect() {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
-    const ws = new WebSocket(TV_URL, { headers: { Origin: "https://www.tradingview.com" } });
+    if (this.ws && (this.ws.readyState === SOCKET_OPEN || this.ws.readyState === SOCKET_CONNECTING)) return;
+    const endpoint = this.#endpoint();
+    const ws = openSocket(endpoint.url, endpoint.headers);
     this.ws = ws;
     ws.on("open", () => {
       this.connected = true;
@@ -88,7 +98,7 @@ export class TradingViewFeed {
   }
 
   #send(method, params) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== SOCKET_OPEN) return;
     this.ws.send(wrap({ m: method, p: params }));
   }
 
@@ -108,7 +118,7 @@ export class TradingViewFeed {
   #onMessage(raw) {
     for (const packet of packets(raw)) {
       if (typeof packet === "string" && packet.startsWith("~h~")) {
-        if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(`~m~${packet.length}~m~${packet}`);
+        if (this.ws?.readyState === SOCKET_OPEN) this.ws.send(`~m~${packet.length}~m~${packet}`);
         continue;
       }
       if (packet?.m === "qsd") {
@@ -150,7 +160,10 @@ export class TradingViewFeed {
   async #ready() {
     this.connect();
     const started = Date.now();
-    while (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    while (!this.ws || this.ws.readyState !== SOCKET_OPEN) {
+      if (this.ws && this.ws.readyState !== SOCKET_CONNECTING && this.ws.readyState !== SOCKET_OPEN) {
+        throw new Error(this.lastError || "Chart quote feed did not connect");
+      }
       if (Date.now() - started > 12000) throw new Error("Chart quote feed did not connect");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }

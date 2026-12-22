@@ -1,4 +1,4 @@
-import WebSocket from "ws";
+import { openSocket, SOCKET_CONNECTING, SOCKET_OPEN } from "./socket.js";
 import { LIVE_FEED_URL } from "./symbols.js";
 import { granularityMap } from "./timeframes.js";
 
@@ -23,10 +23,10 @@ export class LiveFeed {
   }
 
   connect() {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (this.ws && (this.ws.readyState === SOCKET_OPEN || this.ws.readyState === SOCKET_CONNECTING)) {
       return;
     }
-    const ws = new WebSocket(LIVE_FEED_URL);
+    const ws = openSocket(LIVE_FEED_URL);
     this.ws = ws;
     ws.on("open", () => {
       this.connected = true;
@@ -55,7 +55,7 @@ export class LiveFeed {
   #startPing() {
     this.#stopPing();
     this.pingTimer = setInterval(() => {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (!this.ws || this.ws.readyState !== SOCKET_OPEN) return;
       if (this.lastMessageAt && Date.now() - this.lastMessageAt > 45000) {
         this.ws.close();
         return;
@@ -122,7 +122,7 @@ export class LiveFeed {
         },
       });
       const send = () => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        if (!this.ws || this.ws.readyState !== SOCKET_OPEN) {
           setTimeout(send, 150);
           return;
         }

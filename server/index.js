@@ -1,7 +1,7 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SignalStore } from "./store.js";
+import { SignalStore } from "../public/engine/store.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();

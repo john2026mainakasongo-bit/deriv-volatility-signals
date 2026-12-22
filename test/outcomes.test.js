@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setupOutcome } from "../server/outcomes.js";
+import { setupOutcome } from "../public/engine/outcomes.js";
 
 test("a long setup records the first finished level", () => {
   const record = { direction: "long", stop: 90, invalidation: 95, target: 120 };

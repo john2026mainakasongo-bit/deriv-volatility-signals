@@ -1,9 +1,10 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+const nodeFs = typeof process !== "undefined" && process.versions?.node ? await import("node:fs") : null;
+const nodePath = nodeFs ? await import("node:path") : null;
+const nodeUrl = nodeFs ? await import("node:url") : null;
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_DATA_DIR = path.join(__dirname, "..", "data");
+const DEFAULT_DATA_DIR = nodePath
+  ? nodePath.join(nodePath.dirname(nodeUrl.fileURLToPath(import.meta.url)), "..", "..", "data")
+  : "";
 const MAX_PER_KEY = 40;
 const OPEN_DECISIONS = new Set(["watching", "triggered"]);
 const CLOSED_DECISIONS = new Set(["invalidated", "expired"]);
@@ -65,16 +66,18 @@ export class RecordBook {
   constructor({ persist = true, dataDir = DEFAULT_DATA_DIR } = {}) {
     this.book = emptyBook();
     this.dirty = false;
-    this.persistEnabled = persist;
+    const canPersist = Boolean(persist && nodeFs && nodePath && dataDir);
+    this.persistEnabled = canPersist;
     this.dataDir = dataDir;
-    this.dataFile = path.join(dataDir, "analysis-records.json");
-    if (persist) this.load();
+    this.dataFile = canPersist ? nodePath.join(dataDir, "analysis-records.json") : "";
+    if (canPersist) this.load();
   }
 
   load() {
+    if (!nodeFs || !this.dataFile) return;
     try {
-      if (!fs.existsSync(this.dataFile)) return;
-      const parsed = JSON.parse(fs.readFileSync(this.dataFile, "utf8"));
+      if (!nodeFs.existsSync(this.dataFile)) return;
+      const parsed = JSON.parse(nodeFs.readFileSync(this.dataFile, "utf8"));
       this.book = {
         symbols: parsed.symbols || {},
         strategies: {
@@ -90,10 +93,10 @@ export class RecordBook {
   }
 
   persist() {
-    if (!this.dirty || !this.persistEnabled) return;
+    if (!this.dirty || !this.persistEnabled || !nodeFs) return;
     try {
-      fs.mkdirSync(this.dataDir, { recursive: true });
-      fs.writeFileSync(this.dataFile, JSON.stringify(this.book));
+      nodeFs.mkdirSync(this.dataDir, { recursive: true });
+      nodeFs.writeFileSync(this.dataFile, JSON.stringify(this.book));
       this.dirty = false;
     } catch {
       // Published hosts can mount the app folder read-only. Keep the in-memory

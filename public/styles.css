@@ -54,6 +54,7 @@ tr:hover td { background: var(--panel-2); }
 .scanning { color: var(--scan); }
 .live { color: var(--live); }
 .demo, .demo-fallback { color: var(--demo); }
+.unavailable { color: var(--muted); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .filters button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; cursor: pointer; }
 .filters button.active { border-color: var(--accent); color: var(--accent); }

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeSymbol, detectTraps, measureFollowThrough } from "../server/analysis.js";
-import { TIMEFRAME_IDS } from "../server/timeframes.js";
-import { RecordBook } from "../server/records.js";
+import { analyzeSymbol, detectTraps, measureFollowThrough } from "../public/engine/analysis.js";
+import { TIMEFRAME_IDS } from "../public/engine/timeframes.js";
+import { RecordBook } from "../public/engine/records.js";
 
 function c(time, open, high, low, close) {
   return { time, open, high, low, close };

@@ -1,3 +1,5 @@
+import { openDeskStream } from "./desk-runtime.js";
+
 const TF_LABEL = {
   m1: "M1",
   m2: "M2",
@@ -586,7 +588,7 @@ export function createTradeView(root, helpers) {
       strip.innerHTML = `
         <div class="entry-status">
           <strong id="trade-title">${detail.name}</strong>
-          <span>${helpers.pill(detail.status)} ${helpers.feedPill(detail.feed)} <b class="live-price">${helpers.num(detail.price)}</b>${detail.feed === "live" ? "" : detail.feed === "chart" ? ` <span class="muted">TradingView Deriv chart quote, not an MT5 login</span>` : ` <span class="muted">demo price, not a Deriv quote</span>`}</span>
+          <span>${helpers.pill(detail.status)} ${helpers.feedPill(detail.feed)} <b class="live-price">${helpers.num(detail.price)}</b>${detail.feed === "live" ? "" : detail.feed === "chart" ? ` <span class="muted">TradingView Deriv chart quote, not an MT5 login</span>` : detail.feed === "unavailable" ? ` <span class="muted">quote unavailable</span>` : ` <span class="muted">demo price, not a Deriv quote</span>`}</span>
           <span class="muted">${TF_LABEL[view.tf]}${signal.direction ? ` · ${signal.direction}` : ""} · price-rule event${followNote}</span>
         </div>
         ${prices}
@@ -624,17 +626,28 @@ export function createTradeView(root, helpers) {
 
   function openStream(symbol) {
     closeStream();
-    const source = new EventSource(`/api/stream?symbol=${encodeURIComponent(symbol)}`);
-    view.source = source;
-    source.addEventListener("state", (event) => {
-      if (view.symbol !== symbol) return;
-      view.detail = JSON.parse(event.data);
-      renderEntry(view.detail);
-      paint(view.detail);
-    });
-    source.addEventListener("tick", (event) => {
-      if (view.symbol !== symbol) return;
-      applyTick(JSON.parse(event.data));
+    const pending = { close() {} };
+    view.source = pending;
+    openDeskStream(symbol, {
+      onState(detail) {
+        if (view.symbol !== symbol) return;
+        view.detail = detail;
+        renderEntry(view.detail);
+        paint(view.detail);
+      },
+      onTick(tick) {
+        if (view.symbol !== symbol) return;
+        applyTick(tick);
+      },
+      onReplace(next) {
+        if (view.source === pending) view.source = next;
+      },
+    }).then((source) => {
+      if (view.symbol !== symbol) {
+        source.close();
+        return;
+      }
+      if (view.source === pending) view.source = source;
     });
   }
 

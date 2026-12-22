@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyTick } from "../server/candles.js";
-import { advanceDemoBook, createDemoBook } from "../server/demo.js";
-import { SYMBOLS } from "../server/symbols.js";
+import { applyTick } from "../public/engine/candles.js";
+import { advanceDemoBook, createDemoBook } from "../public/engine/demo.js";
+import { SYMBOLS } from "../public/engine/symbols.js";
 
 test("ticks build a candle wick from the high and the low", () => {
   let candles = applyTick([], 60, 120, 100);

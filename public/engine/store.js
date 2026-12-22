@@ -27,14 +27,14 @@ const EXTRA_COUNT = {
 };
 
 export class SignalStore {
-  constructor() {
-    this.live = new LiveFeed();
-    this.chart = new TradingViewFeed();
+  constructor({ persist = true, live, chart } = {}) {
+    this.live = live || new LiveFeed();
+    this.chart = chart || new TradingViewFeed();
     this.symbols = new Map();
     this.alerts = [];
     this.openSetups = new Map();
     this.outcomes = [];
-    this.records = new RecordBook();
+    this.records = new RecordBook({ persist });
     this.startedAt = Date.now();
     this.liveReady = false;
     this.liveError = null;
@@ -45,6 +45,7 @@ export class SignalStore {
     this.loadingExtra = new Set();
     this.analysisCycles = 0;
     this.lastAnalysisAt = null;
+    this.timers = [];
     for (const symbol of SYMBOLS) {
       this.symbols.set(symbol.name, {
         symbol,
@@ -63,6 +64,7 @@ export class SignalStore {
         seriesRevision: 0,
         loaded: !symbol.apiCode && !symbol.tvSymbol,
         extraLoaded: false,
+        quoteFailedAt: 0,
       });
     }
     this.live.onTick((tick) => this.#onTick(tick));
@@ -77,21 +79,27 @@ export class SignalStore {
     this.#evaluateAll();
     this.live.connect();
     this.chart.connect();
-    setInterval(() => this.#tickDemoAndEvaluate(), 1000);
-    setInterval(() => this.#refreshLiveCandles(false), 30000);
-    setInterval(() => this.#refreshLiveCandles(true), 120000);
-    setInterval(() => {
+    this.timers.push(setInterval(() => this.#tickDemoAndEvaluate(), 1000));
+    this.timers.push(setInterval(() => this.#retryUnavailableCharts(), 20000));
+    this.timers.push(setInterval(() => this.#refreshLiveCandles(false), 30000));
+    this.timers.push(setInterval(() => this.#refreshLiveCandles(true), 120000));
+    this.timers.push(setInterval(() => {
       try {
         this.records.persist();
       } catch {
         // A failed record save must not stop the alerts desk.
       }
-    }, 5000);
+    }, 5000));
     await Promise.all([this.#loadLive(), this.#loadCharts()]);
     this.#evaluateAll();
     this.#loadAllExtra().catch((error) => {
       this.liveError = error.message || String(error);
     });
+  }
+
+  stop() {
+    for (const timer of this.timers) clearInterval(timer);
+    this.timers = [];
   }
 
   watch(name) {
@@ -103,12 +111,12 @@ export class SignalStore {
         this.liveError = error.message || String(error);
       });
     }
-    if (state.symbol.tvSymbol && !state.loaded && state.feedKind !== "demo-fallback") {
+    if (state.symbol.tvSymbol && (!state.loaded || state.feedKind === "unavailable")) {
       this.#loadOneChart(state).catch((error) => {
         this.liveError = error.message || String(error);
       });
     }
-    if (state.loaded && !state.extraLoaded && state.feedKind !== "demo" && state.feedKind !== "demo-fallback") {
+    if (state.loaded && !state.extraLoaded && state.feedKind !== "demo" && state.feedKind !== "demo-fallback" && state.feedKind !== "unavailable") {
       this.#loadExtra(state).catch((error) => {
         this.liveError = error.message || String(error);
       });
@@ -142,6 +150,22 @@ export class SignalStore {
       next[id] = aggregate(m1, secondsOf(id));
     }
     state.series = next;
+  }
+
+  #markQuoteUnavailable(state, error) {
+    state.demoBook = null;
+    state.series = emptySeries();
+    state.price = null;
+    state.bid = null;
+    state.ask = null;
+    state.spread = null;
+    state.spreadHistory = [];
+    state.feedKind = "unavailable";
+    state.loaded = true;
+    state.extraLoaded = true;
+    state.quoteFailedAt = Date.now();
+    state.seriesRevision += 1;
+    this.liveError = error?.message || String(error || "Quote unavailable");
   }
 
   #loadDemo(state, now) {
@@ -219,6 +243,7 @@ export class SignalStore {
 
   async #loadOneChart(state) {
     if (state.feedKind === "chart" && state.loaded) return;
+    if (state.feedKind === "unavailable" && Date.now() - state.quoteFailedAt < 15000) return;
     if (this.loadingLive.has(state.symbol.name)) return;
     this.loadingLive.add(state.symbol.name);
     try {
@@ -232,14 +257,13 @@ export class SignalStore {
       state.feedKind = "chart";
       state.loaded = true;
       state.demoBook = null;
+      state.quoteFailedAt = 0;
       state.seriesRevision += 1;
       await this.chart.subscribe(state.symbol.tvSymbol);
       this.#evaluateState(state);
       this.#emit(state.symbol.name, "state");
     } catch (error) {
-      this.liveError = error.message || String(error);
-      this.#loadDemo(state, nowSec());
-      state.feedKind = "demo-fallback";
+      this.#markQuoteUnavailable(state, error);
       this.#evaluateState(state);
       this.#emit(state.symbol.name, "state");
     } finally {
@@ -249,7 +273,7 @@ export class SignalStore {
 
   async #loadExtra(state) {
     if (!state.loaded || state.extraLoaded) return;
-    if (state.feedKind === "demo" || state.feedKind === "demo-fallback") {
+    if (state.feedKind === "demo" || state.feedKind === "demo-fallback" || state.feedKind === "unavailable") {
       state.extraLoaded = true;
       return;
     }
@@ -311,6 +335,15 @@ export class SignalStore {
     }
   }
 
+  #retryUnavailableCharts() {
+    for (const state of this.symbols.values()) {
+      if (state.feedKind !== "unavailable" || !state.symbol.tvSymbol) continue;
+      this.#loadOneChart(state).catch((error) => {
+        this.liveError = error.message || String(error);
+      });
+    }
+  }
+
   async #loadCharts() {
     const pending = [...this.symbols.values()].filter((state) => state.symbol.tvSymbol);
     pending.sort((a, b) => {
@@ -318,7 +351,18 @@ export class SignalStore {
       if (b.symbol.name === this.priorityName) return 1;
       return 0;
     });
-    for (const state of pending) await this.#loadOneChart(state);
+    const workers = Array.from({ length: 3 }, async () => {
+      while (pending.length) {
+        pending.sort((a, b) => {
+          if (a.symbol.name === this.priorityName) return -1;
+          if (b.symbol.name === this.priorityName) return 1;
+          return 0;
+        });
+        const state = pending.shift();
+        if (state) await this.#loadOneChart(state);
+      }
+    });
+    await Promise.all(workers);
   }
 
   async #loadLive() {
@@ -438,7 +482,7 @@ export class SignalStore {
   #tickDemoAndEvaluate() {
     const now = nowSec();
     for (const state of this.symbols.values()) {
-      if (state.feedKind === "live" || state.feedKind === "chart" || !state.demoBook) continue;
+      if (state.feedKind === "live" || state.feedKind === "chart" || state.feedKind === "unavailable" || !state.demoBook) continue;
       const book = advanceDemoBook(state.demoBook, state.symbol, now);
       state.demoBook = book;
       this.#applySeries(state, book);
@@ -460,6 +504,18 @@ export class SignalStore {
   }
 
   #evaluateState(state) {
+    if (state.feedKind === "unavailable") {
+      const feed = this.#feedInfo(state);
+      state.signal = {
+        status: "unavailable",
+        reason: "Quote unavailable.",
+        feed: feed.kind,
+        feedLabel: feed.label,
+        label: "price-rule event",
+        price: null,
+      };
+      return;
+    }
     if ((state.symbol.apiCode || state.symbol.tvSymbol) && !state.loaded && state.feedKind !== "demo-fallback") {
       const feed = this.#feedInfo(state);
       state.signal = {
@@ -638,6 +694,9 @@ export class SignalStore {
     if (state.feedKind === "demo-fallback") {
       return { kind: "demo-fallback", label: FEED_NOTES.demoFallback, spread: state.spread };
     }
+    if (state.feedKind === "unavailable") {
+      return { kind: "unavailable", label: FEED_NOTES.unavailable, spread: null };
+    }
     return { kind: "demo", label: FEED_NOTES.demo, spread: state.spread };
   }
 
@@ -674,7 +733,8 @@ export class SignalStore {
     });
     const liveCount = rows.filter((row) => row.feed === "live").length;
     const chartCount = rows.filter((row) => row.feed === "chart").length;
-    const demoCount = rows.length - liveCount - chartCount;
+    const unavailableCount = rows.filter((row) => row.feed === "unavailable").length;
+    const demoCount = rows.filter((row) => row.feed === "demo" || row.feed === "demo-fallback").length;
     return {
       generatedAt: Date.now(),
       timezone: "Africa/Nairobi",
@@ -689,6 +749,7 @@ export class SignalStore {
       feedSummary: {
         liveCount,
         chartCount,
+        unavailableCount,
         demoCount,
         liveReady: this.liveReady,
         liveError: this.liveError,
