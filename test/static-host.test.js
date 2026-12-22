@@ -43,6 +43,7 @@ test("browser chart feed can use HTTP chart quotes when the Node API answers", (
   const nextStatus = readFileSync(new URL("../app/api/chart/status/route.js", import.meta.url), "utf8");
   const nextCandles = readFileSync(new URL("../app/api/chart/candles/route.js", import.meta.url), "utf8");
   const quotes = readFileSync(new URL("../server/chart-quotes.js", import.meta.url), "utf8");
+  const statusModule = readFileSync(new URL("../server/chart-status.js", import.meta.url), "utf8");
   assert.match(source, /\/api\/chart\/status/);
   assert.match(source, /\/api\/chart\/candles/);
   assert.match(source, /\/api\/chart\/quotes/);
@@ -51,8 +52,11 @@ test("browser chart feed can use HTTP chart quotes when the Node API answers", (
   assert.match(server, /\/api\/chart\/status/);
   assert.match(server, /\/api\/chart\/candles/);
   assert.match(nextStatus, /chartStatus/);
+  assert.match(nextStatus, /chart-status/);
+  assert.equal(nextStatus.includes("chart-quotes"), false);
   assert.match(nextCandles, /loadChartCandles/);
-  assert.match(quotes, /CHART_SYMBOLS/);
+  assert.match(statusModule, /CHART_SYMBOLS/);
+  assert.match(quotes, /loadChartCandles/);
   assert.equal(source.includes("demoStart"), false);
   assert.equal(quotes.includes("demoStart"), false);
 });

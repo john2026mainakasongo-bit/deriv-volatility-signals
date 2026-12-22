@@ -77,29 +77,34 @@ export class TradingViewFeed {
     return `${proto}//${host}/api/chart-feed`;
   }
 
+  async #readChartJson(res) {
+    const type = res.headers.get("content-type") || "";
+    if (!type.includes("application/json")) {
+      return { error: `Chart quote route returned ${res.status} without prices` };
+    }
+    try {
+      return { body: await res.json() };
+    } catch {
+      return { error: "Chart quote route did not return prices" };
+    }
+  }
+
   async #probeHttp() {
     try {
       const res = await fetch("/api/chart/status", { cache: "no-store" });
-      const type = res.headers.get("content-type") || "";
-      if (res.ok && type.includes("application/json")) {
-        const body = await res.json();
-        if (body?.chartQuotes) return true;
-      } else {
-        this.lastError = "Chart quote route did not answer";
-      }
+      const parsed = await this.#readChartJson(res);
+      if (res.ok && parsed.body?.chartQuotes) return true;
+      this.lastError = parsed.error || parsed.body?.error || "Chart quote route did not answer";
     } catch (error) {
       this.lastError = error.message || "Chart quote route did not answer";
     }
     try {
       const res = await fetch("/api/chart/candles?symbol=VOLATILITY_5_INDEX&tf=m1&count=20", { cache: "no-store" });
-      const type = res.headers.get("content-type") || "";
-      if (res.ok && type.includes("application/json")) {
-        const body = await res.json();
-        if (Array.isArray(body?.candles) && body.candles.length) return true;
-        if (body?.error) this.lastError = body.error;
-      } else if (!this.lastError) {
-        this.lastError = `Chart quote route returned ${res.status}`;
-      }
+      const parsed = await this.#readChartJson(res);
+      if (res.ok && Array.isArray(parsed.body?.candles) && parsed.body.candles.length) return true;
+      if (parsed.body?.error) this.lastError = parsed.body.error;
+      else if (parsed.error) this.lastError = parsed.error;
+      else if (!this.lastError) this.lastError = `Chart quote route returned ${res.status}`;
     } catch (error) {
       this.lastError = error.message || "Chart quote route did not answer";
     }
@@ -282,9 +287,10 @@ export class TradingViewFeed {
   async #httpCandles(tvSymbol, timeframe, count) {
     const query = new URLSearchParams({ symbol: tvSymbol, tf: timeframe, count: String(count) });
     const res = await fetch(`/api/chart/candles?${query}`, { cache: "no-store" });
-    const body = await res.json().catch(() => ({}));
+    const parsed = await this.#readChartJson(res);
+    const body = parsed.body || {};
     if (!res.ok || !Array.isArray(body.candles) || !body.candles.length) {
-      throw new Error(body.error || `Chart quote route returned ${res.status}`);
+      throw new Error(body.error || parsed.error || `Chart quote route returned ${res.status}`);
     }
     return body.candles;
   }
