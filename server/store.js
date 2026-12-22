@@ -80,7 +80,13 @@ export class SignalStore {
     setInterval(() => this.#tickDemoAndEvaluate(), 1000);
     setInterval(() => this.#refreshLiveCandles(false), 30000);
     setInterval(() => this.#refreshLiveCandles(true), 120000);
-    setInterval(() => this.records.persist(), 5000);
+    setInterval(() => {
+      try {
+        this.records.persist();
+      } catch {
+        // A failed record save must not stop the alerts desk.
+      }
+    }, 5000);
     await Promise.all([this.#loadLive(), this.#loadCharts()]);
     this.#evaluateAll();
     this.#loadAllExtra().catch((error) => {
