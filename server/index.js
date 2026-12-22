@@ -6,7 +6,6 @@ import { SignalStore } from "./store.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const store = new SignalStore();
-const port = Number(process.env.PORT || 8787);
 
 app.disable("x-powered-by");
 app.use(express.static(path.join(__dirname, "..", "public")));
@@ -100,10 +99,7 @@ app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found. This platform is alerts only." });
 });
 
-const started = store.start();
-
-app.listen(port, "0.0.0.0", () => {
-  console.log(`Alerts-only dashboard listening on http://127.0.0.1:${port}`);
-});
+export const started = store.start();
+export default app;
 
 await started;

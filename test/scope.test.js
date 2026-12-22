@@ -36,7 +36,7 @@ test("dashboard universe is exactly the 25 locked Volatility names", () => {
 });
 
 test("server source does not place, modify, or close orders", () => {
-  const files = ["server/index.js", "server/store.js", "server/live.js", "server/engine.js", "server/tradingview.js", "server/analysis.js", "server/records.js", "server/timeframes.js"];
+  const files = ["server.js", "server/index.js", "server/store.js", "server/live.js", "server/engine.js", "server/tradingview.js", "server/analysis.js", "server/records.js", "server/timeframes.js"];
   const blob = files.map((file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8")).join("\n");
   assert.equal(/buy_contract|sell_contract|order_send|OrderSend|placeOrder/.test(blob), false);
 });

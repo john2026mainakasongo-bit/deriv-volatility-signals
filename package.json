@@ -4,8 +4,9 @@
   "private": true,
   "description": "Alerts-only Deriv Volatility signal dashboard. Never places, modifies, or closes orders.",
   "type": "module",
+  "main": "server.js",
   "scripts": {
-    "start": "node server/index.js",
+    "start": "node server.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {
