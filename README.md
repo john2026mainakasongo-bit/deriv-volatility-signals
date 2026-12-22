@@ -13,7 +13,7 @@ npm start
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The trading view is at [http://127.0.0.1:8787/#/trade](http://127.0.0.1:8787/#/trade).
 
-The published host may serve only the `public/` files. If `/api/snapshot` is missing, the same alerts engine runs in the browser and fills the symbol list from that in-page desk. Chart-only names use the Deriv chart quotes. A browser cannot open that chart socket directly, so the Node server relays `/api/chart-feed` when it is running. If the chart quote still fails, the row says the quote is unavailable. The desk still never places orders.
+The published host may serve only the `public/` files. If `/api/snapshot` is missing, the same alerts engine runs in the browser and fills the symbol list from that in-page desk. Chart-only names use the Deriv chart quotes. A browser cannot open the TradingView chart socket directly. When the Node server is running it serves `/api/chart/status`, `/api/chart/candles`, and `/api/chart/quotes`, and it also relays `/api/chart-feed`. The browser desk uses those routes when they answer. If the chart quote still fails, the row says the quote is unavailable. The desk does not substitute a demo price. The desk still never places orders.
 
 ```bash
 npm test
@@ -27,7 +27,7 @@ npm test
 - Continuous closed-candle analysis on all 25 symbols, including when no chart is open. The desk labels this as a deterministic rules engine. No external model is used.
 - Timeframe agreement or conflict, fake-move flags, and weak follow-through after a published entry
 - Stored analysis records for each symbol and each strategy: snapshot, decision, reasons, and later outcome
-- A compact trading view where the chart is the main surface. Watching and triggered setups show entry, stop, invalidation, and take profit. A dashed setup path runs from the latest candle toward the take profit. That path is a setup guide, not a forecast. Skipped symbols show the skip reason.
+- A compact trading view where the chart is the main surface. Every chart timeframe, including Bias M15, Setup M5, and Trigger M1, sits in one strip. Wheel or pinch zooms, drag pans, and hover shows the candle price. Watching and triggered setups show entry, stop, invalidation, and take profit. A dashed setup path runs from the latest candle toward the take profit. That path is a setup guide, not a forecast. Skipped symbols show the skip reason.
 - If another symbol triggers while a different chart is open, a small popup names that symbol. Clicking it opens that chart.
 - The alert log records each published setup and its later outcome: target, stop, invalidation, or expiry. The history is not a win rate.
 - A published watching setup stays open until the trigger closes, six setup candles pass, or price trades through invalidation or the written stop. Leaving the location zone does not withdraw the entry.

@@ -42,6 +42,10 @@ function barsFrom(packet, seriesId) {
   })).filter((bar) => Number.isFinite(bar.time) && Number.isFinite(bar.close));
 }
 
+function inNode() {
+  return typeof process !== "undefined" && process.versions?.node;
+}
+
 export class TradingViewFeed {
   constructor() {
     this.ws = null;
@@ -56,24 +60,69 @@ export class TradingViewFeed {
     this.reconnectTimer = null;
     this.chartSession = "cs_deriv_chart";
     this.quoteSession = "qs_deriv_chart";
+    this.transport = inNode() ? "direct" : null;
+    this.transportReady = null;
+    this.httpPoll = null;
   }
 
   onQuote(handler) {
     this.quoteHandlers.add(handler);
   }
 
-  #endpoint() {
-    const inNode = typeof process !== "undefined" && process.versions?.node;
-    if (inNode) return { url: TV_URL, headers: { Origin: "https://www.tradingview.com" } };
+  #relayUrl() {
     const host = globalThis.location?.host;
-    if (!host) return { url: TV_URL };
+    if (!host) return null;
     const proto = globalThis.location?.protocol === "https:" ? "wss:" : "ws:";
-    return { url: `${proto}//${host}/api/chart-feed` };
+    return `${proto}//${host}/api/chart-feed`;
+  }
+
+  async #detectTransport() {
+    if (this.transport) return this.transport;
+    if (this.transportReady) return this.transportReady;
+    this.transportReady = (async () => {
+      try {
+        const res = await fetch("/api/chart/status", { cache: "no-store" });
+        const type = res.headers.get("content-type") || "";
+        if (res.ok && type.includes("application/json")) {
+          const body = await res.json();
+          if (body?.chartQuotes) {
+            this.transport = "http";
+            return this.transport;
+          }
+        }
+      } catch {
+        // The published host may serve only public files.
+      }
+      this.transport = this.#relayUrl() ? "relay" : "direct";
+      return this.transport;
+    })();
+    return this.transportReady;
   }
 
   connect() {
+    this.#detectTransport().then((transport) => {
+      if (transport === "http") {
+        this.connected = true;
+        this.lastError = null;
+        this.#startHttpPoll();
+        return;
+      }
+      this.#connectSocket(transport);
+    }).catch((error) => {
+      this.lastError = error.message || String(error);
+      this.connected = false;
+    });
+  }
+
+  #connectSocket(transport) {
     if (this.ws && (this.ws.readyState === SOCKET_OPEN || this.ws.readyState === SOCKET_CONNECTING)) return;
-    const endpoint = this.#endpoint();
+    const endpoint = transport === "direct" || inNode()
+      ? { url: TV_URL, headers: { Origin: "https://www.tradingview.com" } }
+      : { url: this.#relayUrl() };
+    if (!endpoint.url) {
+      this.lastError = "Chart quote feed did not connect";
+      return;
+    }
     const ws = openSocket(endpoint.url, endpoint.headers);
     this.ws = ws;
     ws.on("open", () => {
@@ -95,6 +144,28 @@ export class TradingViewFeed {
       this.lastError = error.message || String(error);
       this.connected = false;
     });
+  }
+
+  #startHttpPoll() {
+    if (this.httpPoll) return;
+    const pull = async () => {
+      if (!this.subscribed.size) return;
+      try {
+        const res = await fetch("/api/chart/quotes", { cache: "no-store" });
+        if (!res.ok) return;
+        const body = await res.json();
+        for (const quote of body.quotes || []) {
+          if (!quote?.symbol || !this.subscribed.has(quote.symbol)) continue;
+          this.latestQuotes.set(quote.symbol, quote);
+          if (!Number.isFinite(quote.quote)) continue;
+          for (const handler of this.quoteHandlers) handler(quote);
+        }
+      } catch (error) {
+        this.lastError = error.message || String(error);
+      }
+    };
+    pull();
+    this.httpPoll = setInterval(pull, 1000);
   }
 
   #send(method, params) {
@@ -158,7 +229,12 @@ export class TradingViewFeed {
   }
 
   async #ready() {
+    const transport = await this.#detectTransport();
     this.connect();
+    if (transport === "http") {
+      this.connected = true;
+      return;
+    }
     const started = Date.now();
     while (!this.ws || this.ws.readyState !== SOCKET_OPEN) {
       if (this.ws && this.ws.readyState !== SOCKET_CONNECTING && this.ws.readyState !== SOCKET_OPEN) {
@@ -175,7 +251,19 @@ export class TradingViewFeed {
     return run;
   }
 
+  async #httpCandles(tvSymbol, timeframe, count) {
+    const query = new URLSearchParams({ symbol: tvSymbol, tf: timeframe, count: String(count) });
+    const res = await fetch(`/api/chart/candles?${query}`, { cache: "no-store" });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(body.candles) || !body.candles.length) {
+      throw new Error(body.error || "Chart quote unavailable");
+    }
+    return body.candles;
+  }
+
   async #candlesNow(tvSymbol, timeframe, count) {
+    const transport = await this.#detectTransport();
+    if (transport === "http") return this.#httpCandles(tvSymbol, timeframe, count);
     await this.#ready();
     const id = `s${this.seriesSeq}`;
     this.seriesSeq += 1;
@@ -213,6 +301,11 @@ export class TradingViewFeed {
   async subscribe(tvSymbol) {
     const symbol = `DERIV:${tvSymbol}`;
     this.subscribed.add(symbol);
+    const transport = await this.#detectTransport();
+    if (transport === "http") {
+      this.#startHttpPoll();
+      return;
+    }
     await this.#ready();
     this.#send("quote_add_symbols", [this.quoteSession, symbol]);
   }

@@ -2,6 +2,8 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SignalStore } from "../public/engine/store.js";
+import { SYMBOLS } from "../public/engine/symbols.js";
+import { TIMEFRAME_IDS } from "../public/engine/timeframes.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -17,6 +19,40 @@ app.get("/api/health", (_req, res) => {
     orderPlacement: false,
     symbols: 25,
   });
+});
+
+app.get("/api/chart/status", (_req, res) => {
+  res.json({
+    ok: true,
+    alertsOnly: true,
+    orderPlacement: false,
+    chartQuotes: true,
+  });
+});
+
+app.get("/api/chart/candles", async (req, res) => {
+  const symbol = String(req.query.symbol || "");
+  const timeframe = String(req.query.tf || "");
+  const count = Math.min(Math.max(Number(req.query.count) || 140, 20), 500);
+  if (!SYMBOLS.some((item) => item.tvSymbol === symbol) || !TIMEFRAME_IDS.includes(timeframe)) {
+    res.status(400).json({ error: "Unknown chart symbol or timeframe", candles: [] });
+    return;
+  }
+  try {
+    const candles = await store.chart.candles(symbol, timeframe, count);
+    res.json({ symbol, timeframe, candles });
+  } catch (error) {
+    res.status(502).json({
+      error: error.message || "Chart quote unavailable",
+      candles: [],
+    });
+  }
+});
+
+app.get("/api/chart/quotes", (_req, res) => {
+  const quotes = [];
+  for (const quote of store.chart.latestQuotes.values()) quotes.push(quote);
+  res.json({ quotes });
 });
 
 app.get("/api/snapshot", (_req, res) => {

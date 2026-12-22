@@ -48,6 +48,7 @@ test("server source does not place, modify, or close orders", () => {
     "public/engine/records.js",
     "public/engine/timeframes.js",
     "public/engine/socket.js",
+    "public/trade.js",
   ];
   const blob = files.map((file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8")).join("\n");
   assert.equal(/buy_contract|sell_contract|order_send|OrderSend|placeOrder/.test(blob), false);
