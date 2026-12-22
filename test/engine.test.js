@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels, triggerCandleLeftLevel } from "../server/engine.js";
-import { closedCandles } from "../server/candles.js";
+import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels, triggerCandleLeftLevel } from "../public/engine/engine.js";
+import { closedCandles } from "../public/engine/candles.js";
 
 function c(time, open, high, low, close) {
   return { time, open, high, low, close };

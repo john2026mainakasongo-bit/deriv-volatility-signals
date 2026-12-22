@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RecordBook } from "../server/records.js";
+import { RecordBook } from "../public/engine/records.js";
 
 function sampleAnalysis() {
   return {

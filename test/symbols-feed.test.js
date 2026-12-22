@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SYMBOLS } from "../server/symbols.js";
+import { SYMBOLS } from "../public/engine/symbols.js";
 
 test("names missing from the public options feed have a Deriv chart symbol", () => {
   const chart = SYMBOLS.filter((symbol) => !symbol.apiCode);

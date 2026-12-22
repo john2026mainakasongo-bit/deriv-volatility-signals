@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SYMBOLS } from "../server/symbols.js";
+import { SYMBOLS } from "../public/engine/symbols.js";
 import { readFileSync } from "node:fs";
 
 const EXPECTED = [
@@ -36,7 +36,19 @@ test("dashboard universe is exactly the 25 locked Volatility names", () => {
 });
 
 test("server source does not place, modify, or close orders", () => {
-  const files = ["server.js", "server/index.js", "server/store.js", "server/live.js", "server/engine.js", "server/tradingview.js", "server/analysis.js", "server/records.js", "server/timeframes.js"];
+  const files = [
+    "server.js",
+    "server/index.js",
+    "public/desk-runtime.js",
+    "public/engine/store.js",
+    "public/engine/live.js",
+    "public/engine/engine.js",
+    "public/engine/tradingview.js",
+    "public/engine/analysis.js",
+    "public/engine/records.js",
+    "public/engine/timeframes.js",
+    "public/engine/socket.js",
+  ];
   const blob = files.map((file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8")).join("\n");
   assert.equal(/buy_contract|sell_contract|order_send|OrderSend|placeOrder/.test(blob), false);
 });

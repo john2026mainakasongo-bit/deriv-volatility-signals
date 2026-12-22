@@ -1,4 +1,5 @@
 import { createTradeView } from "./trade.js";
+import { loadDeskDetail, loadDeskSnapshot } from "./desk-runtime.js";
 
 const app = document.getElementById("app");
 const banner = document.getElementById("banner");
@@ -85,9 +86,7 @@ function setBanner(snapshot) {
 
 async function loadSnapshot() {
   try {
-    const res = await fetch("/api/snapshot");
-    if (!res.ok) throw new Error("Snapshot request failed");
-    const snapshot = await res.json();
+    const snapshot = await loadDeskSnapshot();
     if (!snapshot || !Array.isArray(snapshot.symbols)) throw new Error("Snapshot missing symbols");
     state.snapshot = snapshot;
     setBanner(state.snapshot);
@@ -158,12 +157,11 @@ function renderOverview() {
 
 async function renderSymbol(name) {
   app.innerHTML = `<p class="muted">Loading ${escapeHtml(name)}…</p>`;
-  const res = await fetch(`/api/symbols/${encodeURIComponent(name)}`);
-  if (!res.ok) {
+  const detail = await loadDeskDetail(name);
+  if (!detail) {
     app.innerHTML = `<p>Unknown symbol.</p>`;
     return;
   }
-  const detail = await res.json();
   const signal = detail.signal || {};
   app.innerHTML = `
     <p><a href="#/">← All 25 symbols</a> · <a href="#/trade/${encodeURIComponent(detail.name)}">Open trading view</a></p>

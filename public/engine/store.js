@@ -27,14 +27,14 @@ const EXTRA_COUNT = {
 };
 
 export class SignalStore {
-  constructor() {
+  constructor({ persist = true } = {}) {
     this.live = new LiveFeed();
     this.chart = new TradingViewFeed();
     this.symbols = new Map();
     this.alerts = [];
     this.openSetups = new Map();
     this.outcomes = [];
-    this.records = new RecordBook();
+    this.records = new RecordBook({ persist });
     this.startedAt = Date.now();
     this.liveReady = false;
     this.liveError = null;

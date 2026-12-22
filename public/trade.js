@@ -1,3 +1,5 @@
+import { openDeskStream } from "./desk-runtime.js";
+
 const TF_LABEL = {
   m1: "M1",
   m2: "M2",
@@ -624,17 +626,28 @@ export function createTradeView(root, helpers) {
 
   function openStream(symbol) {
     closeStream();
-    const source = new EventSource(`/api/stream?symbol=${encodeURIComponent(symbol)}`);
-    view.source = source;
-    source.addEventListener("state", (event) => {
-      if (view.symbol !== symbol) return;
-      view.detail = JSON.parse(event.data);
-      renderEntry(view.detail);
-      paint(view.detail);
-    });
-    source.addEventListener("tick", (event) => {
-      if (view.symbol !== symbol) return;
-      applyTick(JSON.parse(event.data));
+    const pending = { close() {} };
+    view.source = pending;
+    openDeskStream(symbol, {
+      onState(detail) {
+        if (view.symbol !== symbol) return;
+        view.detail = detail;
+        renderEntry(view.detail);
+        paint(view.detail);
+      },
+      onTick(tick) {
+        if (view.symbol !== symbol) return;
+        applyTick(tick);
+      },
+      onReplace(next) {
+        if (view.source === pending) view.source = next;
+      },
+    }).then((source) => {
+      if (view.symbol !== symbol) {
+        source.close();
+        return;
+      }
+      if (view.source === pending) view.source = source;
     });
   }
 

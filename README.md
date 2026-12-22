@@ -13,6 +13,8 @@ npm start
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The trading view is at [http://127.0.0.1:8787/#/trade](http://127.0.0.1:8787/#/trade).
 
+The published host may serve only the `public/` files. If `/api/snapshot` is missing, the same alerts engine runs in the browser and fills the symbol list from that in-page desk. The desk still never places orders.
+
 ```bash
 npm test
 ```
