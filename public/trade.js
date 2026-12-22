@@ -17,12 +17,18 @@ const TF_LABEL = {
 const TF_SECONDS = {
   m1: 60, m2: 120, m3: 180, m5: 300, m10: 600, m15: 900, m30: 1800, h1: 3600, h2: 7200, h4: 14400, h8: 28800, d1: 86400,
 };
-const CORE_TF = [
-  ["m15", "Bias M15"],
-  ["m5", "Setup M5"],
-  ["m1", "Trigger M1"],
-];
+const TF_ROLE = {
+  m15: "Bias",
+  m5: "Setup",
+  m1: "Trigger",
+};
+const TF_ORDER = ["m1", "m2", "m3", "m5", "m10", "m15", "m30", "h1", "h2", "h4", "h8", "d1"];
 const ACTIVE = ["watching", "triggered", "expired", "invalidated"];
+
+function tfButtonLabel(tf) {
+  const role = TF_ROLE[tf];
+  return role ? `${role} ${TF_LABEL[tf]}` : TF_LABEL[tf];
+}
 
 export function createTradeView(root, helpers) {
   const view = {
@@ -94,10 +100,28 @@ export function createTradeView(root, helpers) {
       autoSize: true,
       layout: { background: { color: "#0c100b" }, textColor: "#c5d0bc" },
       grid: { vertLines: { color: "#172014" }, horzLines: { color: "#172014" } },
-      crosshair: { mode: CrosshairMode.Normal },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { color: "#d6b15a", labelBackgroundColor: "#d6b15a", labelVisible: true },
+        horzLine: { color: "#d6b15a", labelBackgroundColor: "#d6b15a", labelVisible: true },
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: { time: true, price: true },
+      },
+      kineticScroll: { mouse: true, touch: true },
       rightPriceScale: { borderColor: "#31402c", scaleMargins: { top: 0.12, bottom: 0.1 } },
-      timeScale: { borderColor: "#31402c", timeVisible: true, secondsVisible: false, barSpacing: 9, rightOffset: 18 },
+      timeScale: { borderColor: "#31402c", timeVisible: true, secondsVisible: false, barSpacing: 9, rightOffset: 22 },
     });
+    view.chart.subscribeCrosshairMove((event) => showHover(event));
     view.series = view.chart.addSeries(CandlestickSeries, {
       upColor: "#7dcea0",
       downColor: "#d27b6c",
@@ -330,6 +354,27 @@ export function createTradeView(root, helpers) {
     else requestAnimationFrame(() => placeLabels());
   }
 
+  function showHover(event) {
+    const hover = root.querySelector("#chart-hover");
+    if (!hover) return;
+    if (!event?.point || !view.series) {
+      hover.hidden = true;
+      return;
+    }
+    const bar = event.seriesData?.get(view.series);
+    const price = Number.isFinite(bar?.close)
+      ? bar.close
+      : view.series.coordinateToPrice(event.point.y);
+    if (!Number.isFinite(price)) {
+      hover.hidden = true;
+      return;
+    }
+    hover.hidden = false;
+    hover.textContent = Number.isFinite(bar?.close)
+      ? `Hover ${helpers.num(bar.close)} · O ${helpers.num(bar.open)} H ${helpers.num(bar.high)} L ${helpers.num(bar.low)}`
+      : `Hover ${helpers.num(price)}`;
+  }
+
   function placeLabels() {
     const layer = root.querySelector("#trade-labels");
     const host = root.querySelector("#trade-chart");
@@ -360,11 +405,18 @@ export function createTradeView(root, helpers) {
     }
 
     const scaleWidth = view.chart.priceScale("right").width();
-    layer.innerHTML = placed.map((item) => `
-      <div class="chart-label ${item.key}" style="top:${Math.round(item.y - 10)}px; right:${Math.round(scaleWidth + 6)}px; border-color:${item.color}; color:${item.color}">
-        ${item.text} ${helpers.num(item.price)}
-      </div>
-    `).join("");
+    const last = candlesOf(view.detail).at(-1);
+    const lastX = last ? view.chart.timeScale().timeToCoordinate(last.time) : null;
+    const gutter = lastX == null ? 0 : host.clientWidth - scaleWidth - lastX;
+    if (gutter >= 78) {
+      layer.innerHTML = placed.map((item) => `
+        <div class="chart-label ${item.key}" style="top:${Math.round(item.y - 9)}px; right:${Math.round(scaleWidth + 4)}px; border-color:${item.color}; color:${item.color}">
+          ${item.text}
+        </div>
+      `).join("");
+    } else {
+      layer.innerHTML = "";
+    }
 
     const edge = root.querySelector("#take-profit-edge");
     const guidedNow = view.detail.status === "watching" || view.detail.status === "triggered";
@@ -440,19 +492,18 @@ export function createTradeView(root, helpers) {
               ${symbols.map((row) => `<option value="${encodeURIComponent(row.name)}" ${row.name === view.symbol ? "selected" : ""}>${row.name}</option>`).join("")}
             </select>
           </label>
-          <div class="tf">
-            ${CORE_TF.map(([tf, label]) => `<button data-tf="${tf}" class="${view.tf === tf ? "active" : ""}">${label}</button>`).join("")}
-            <select id="trade-tf-more" aria-label="Other timeframes">
-              <option value="">More TF</option>
-              ${Object.entries(TF_LABEL).filter(([tf]) => !["m1", "m5", "m15"].includes(tf)).map(([tf, label]) => `<option value="${tf}" ${view.tf === tf ? "selected" : ""}>${label}</option>`).join("")}
-            </select>
+          <div class="tf" id="trade-tf" role="toolbar" aria-label="Chart timeframes">
+            ${TF_ORDER.map((tf) => `<button type="button" data-tf="${tf}" class="${view.tf === tf ? "active" : ""}" title="${tfButtonLabel(tf)}">${tfButtonLabel(tf)}</button>`).join("")}
           </div>
           <button type="button" id="toggle-symbols" class="ghost-btn">Symbols</button>
           <button type="button" id="toggle-details" class="ghost-btn">Details</button>
           <button type="button" id="toggle-swings" class="ghost-btn ${view.showSwings ? "active" : ""}">Swings</button>
         </div>
         <div class="entry-strip" id="entry-strip"></div>
-        <div class="analysis-rail" id="analysis-rail"></div>
+        <div class="analysis-rail" id="analysis-rail">
+          <span class="muted">Continuous rules engine starting…</span>
+          <span id="chart-hover" class="chart-hover" hidden></span>
+        </div>
         <div class="trade-chart-wrap">
           <div id="trade-zone" class="trade-zone" hidden></div>
           <div id="trade-chart" class="trade-chart"></div>
@@ -495,22 +546,11 @@ export function createTradeView(root, helpers) {
       button.addEventListener("click", () => {
         view.tf = button.dataset.tf;
         root.querySelectorAll("[data-tf]").forEach((item) => item.classList.toggle("active", item.dataset.tf === view.tf));
-        const more = root.querySelector("#trade-tf-more");
-        if (more) more.value = ["m1", "m5", "m15"].includes(view.tf) ? "" : view.tf;
         if (view.detail) {
           renderEntry(view.detail);
           paint(view.detail, { resetRange: true });
         }
       });
-    });
-    root.querySelector("#trade-tf-more")?.addEventListener("change", (event) => {
-      if (!event.target.value) return;
-      view.tf = event.target.value;
-      root.querySelectorAll("[data-tf]").forEach((item) => item.classList.toggle("active", item.dataset.tf === view.tf));
-      if (view.detail) {
-        renderEntry(view.detail);
-        paint(view.detail, { resetRange: true });
-      }
     });
     root.querySelector("#toggle-symbols")?.addEventListener("click", () => {
       view.symbolsOpen = !view.symbolsOpen;
@@ -543,14 +583,21 @@ export function createTradeView(root, helpers) {
     if (!rail) return;
     const analysis = detail.analysis || detail.signal?.analysis;
     if (!analysis) {
-      rail.innerHTML = `<span class="muted">Continuous rules engine starting…</span>`;
+      const hover = rail.querySelector("#chart-hover");
+      const hoverHtml = hover ? hover.outerHTML : `<span id="chart-hover" class="chart-hover" hidden></span>`;
+      rail.innerHTML = `<span class="muted">Continuous rules engine starting…</span>${hoverHtml}`;
       return;
     }
-    const chips = (analysis.timeframes || []).map((item) => {
+    for (const item of analysis.timeframes || []) {
+      const button = root.querySelector(`[data-tf="${item.id}"]`);
+      if (!button) continue;
       const mark = item.state === "up" ? "↑" : item.state === "down" ? "↓" : item.state === "range" ? "↔" : item.state === "insufficient" ? "·" : "~";
       const klass = analysis.agreement?.conflict?.includes(item.id) ? "conflict" : analysis.agreement?.agree?.includes(item.id) ? "agree" : "mixed";
-      return `<span class="tf-chip ${klass}" title="${item.reason || ""}">${item.label}${mark}</span>`;
-    }).join("");
+      button.classList.remove("agree", "conflict", "mixed");
+      button.classList.add(klass);
+      button.title = item.reason || tfButtonLabel(item.id);
+      button.dataset.mark = mark;
+    }
     const trap = analysis.trap ? `<span class="flag fake">Fake move: ${analysis.trap.kind.replaceAll("-", " ")}</span>` : `<span class="muted">No fake-move flag</span>`;
     const follow = analysis.followThrough?.state === "weak"
       ? `<span class="flag weak">Weak follow-through</span>`
@@ -558,11 +605,13 @@ export function createTradeView(root, helpers) {
         ? `<span class="muted">Follow-through: ${analysis.followThrough.state}</span>`
         : "";
     const updated = analysis.updatedAt ? new Date(analysis.updatedAt).toISOString().slice(11, 19) : "—";
+    const hover = rail.querySelector("#chart-hover");
+    const hoverHtml = hover ? hover.outerHTML : `<span id="chart-hover" class="chart-hover" hidden></span>`;
     rail.innerHTML = `
       <span class="engine-label">Rules engine · ${analysis.agreement?.state || "—"} · ${updated}Z</span>
-      <span class="tf-chips">${chips}</span>
       ${trap}
       ${follow}
+      ${hoverHtml}
     `;
   }
 

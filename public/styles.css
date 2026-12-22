@@ -64,9 +64,12 @@ canvas { width: 100%; height: 340px; display: block; }
 .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 10px; }
 .kv span { color: var(--muted); }
 .notes { margin: 0; padding-left: 18px; color: var(--muted); }
-.tf { display: flex; gap: 8px; margin-bottom: 8px; }
+.tf { display: flex; gap: 4px; margin-bottom: 8px; }
 .tf button, .trade-symbol { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
 .tf button.active, .trade-symbol.active { border-color: var(--accent); color: var(--accent); }
+.tf button.agree { color: var(--live); }
+.tf button.conflict { color: var(--inv); }
+.tf button[data-mark]::after { content: attr(data-mark); margin-left: 3px; opacity: 0.85; }
 .trade-layout { display: grid; grid-template-columns: 292px 1fr; gap: 12px; margin-top: 12px; }
 .trade-symbol-list { display: flex; flex-direction: column; gap: 6px; max-height: calc(100vh - 180px); overflow: auto; }
 .trade-symbol { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; text-align: left; width: 100%; }
@@ -79,13 +82,14 @@ canvas { width: 100%; height: 340px; display: block; }
 .trade-side .kv b { overflow-wrap: anywhere; }
 .trade-stage { position: relative; margin-top: 4px; flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; }
 .trade-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
-.trade-bar .tf { margin-bottom: 0; }
+.trade-bar .tf { margin-bottom: 0; flex: 1 1 420px; min-width: 0; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 1px; }
+.trade-bar .tf button { flex: 0 0 auto; padding: 4px 7px; font-size: 12px; border-radius: 6px; }
 .trade-picker { display: block; color: var(--muted); font-size: 12px; }
 .trade-picker select { display: block; min-width: 220px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
 .ghost-btn { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; cursor: pointer; }
 .ghost-btn.active { border-color: var(--accent); color: var(--accent); }
 .entry-strip { display: flex; justify-content: space-between; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 4px; }
-.analysis-rail { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; background: #141b12; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; margin-bottom: 4px; font-size: 12px; min-height: 26px; }
+.analysis-rail { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; background: #141b12; border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; margin-bottom: 4px; font-size: 12px; min-height: 22px; }
 .engine-label { color: var(--muted); white-space: nowrap; }
 .tf-chips { display: flex; flex-wrap: wrap; gap: 3px; }
 .tf-chip { border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; line-height: 18px; }
@@ -97,7 +101,8 @@ canvas { width: 100%; height: 340px; display: block; }
 .flag.weak { color: #d27b6c; }
 .record-list { margin: 6px 0 0; padding-left: 16px; }
 .record-list li { margin-bottom: 6px; }
-#trade-tf-more { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+.chart-hover { color: #f0d48a; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-hover[hidden] { display: none; }
 .entry-status { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .entry-status strong { font-size: 15px; }
 .entry-status .muted { font-size: 12px; }
@@ -122,10 +127,10 @@ canvas { width: 100%; height: 340px; display: block; }
 .trigger-popup-open, .trigger-popup-close { background: transparent; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; }
 .trigger-popup-open { border-color: #f0d48a; color: #f0d48a; }
 .trade-chart-wrap { position: relative; flex: 1; min-height: 220px; }
-.trade-chart { height: 100%; min-height: 220px; background: #0c100b; border-radius: 8px; }
+.trade-chart { height: 100%; min-height: 220px; background: #0c100b; border-radius: 8px; touch-action: none; }
 .trade-zone { position: absolute; left: 0; background: rgba(214, 177, 90, 0.12); pointer-events: none; z-index: 1; }
 .trade-labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.chart-label { position: absolute; transform: translateY(0); background: rgba(12, 16, 11, 0.92); border: 1px solid; border-radius: 6px; padding: 1px 6px; font-size: 12px; white-space: nowrap; }
+.chart-label { position: absolute; transform: translateY(0); background: rgba(12, 16, 11, 0.92); border: 1px solid; border-radius: 6px; padding: 0 5px; font-size: 11px; white-space: nowrap; }
 .trade-drawer { display: none; position: absolute; top: 42px; left: 0; width: min(340px, 92vw); max-height: calc(100% - 48px); overflow: auto; background: #141b12; border: 1px solid var(--line); border-radius: 12px; padding: 10px; z-index: 6; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .drawer-head h2 { margin: 0; font-size: 18px; }
@@ -158,8 +163,10 @@ footer { padding: 28px 0 40px; }
   body.trade-mode .top { align-items: flex-start; }
   body.trade-mode h1 { font-size: 15px; }
   .trade-chart { min-height: 240px; }
+  .trade-bar .tf { flex-basis: 100%; flex-wrap: wrap; overflow-x: visible; }
   .entry-strip { flex-direction: column; align-items: stretch; gap: 4px; }
   .analysis-rail { font-size: 11px; max-height: none; overflow: visible; }
+  .chart-hover { font-size: 11px; }
   body.trade-mode .banner { max-height: none; overflow: visible; }
   .entry-prices { display: grid; grid-template-columns: repeat(2, 1fr); }
   .setup-path-note { font-size: 11px; max-width: 70%; }

@@ -15,11 +15,37 @@ test("browser desk modules do not import Node built-ins or the ws package at the
     "public/engine/records.js",
     "public/engine/socket.js",
     "public/engine/symbols.js",
+    "public/engine/timeframes.js",
   ];
   for (const file of files) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.equal(/^\s*import\s+.*from\s+["'](?:node:|ws["'])/m.test(source), false, file);
   }
+});
+
+test("trading view keeps every timeframe control in one strip", () => {
+  const trade = readFileSync(new URL("../public/trade.js", import.meta.url), "utf8");
+  assert.equal(trade.includes("More TF"), false);
+  assert.equal(trade.includes("trade-tf-more"), false);
+  assert.equal(trade.includes("tf-chips"), false);
+  assert.match(trade, /m15: "Bias"/);
+  assert.match(trade, /m5: "Setup"/);
+  assert.match(trade, /m1: "Trigger"/);
+  assert.match(trade, /id="trade-tf"/);
+  assert.match(trade, /handleScale/);
+  assert.match(trade, /pressedMouseMove:\s*true/);
+  assert.match(trade, /subscribeCrosshairMove/);
+});
+
+test("browser chart feed can use HTTP chart quotes when the Node API answers", () => {
+  const source = readFileSync(new URL("../public/engine/tradingview.js", import.meta.url), "utf8");
+  const server = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
+  assert.match(source, /\/api\/chart\/status/);
+  assert.match(source, /\/api\/chart\/candles/);
+  assert.match(source, /\/api\/chart\/quotes/);
+  assert.match(server, /\/api\/chart\/status/);
+  assert.match(server, /\/api\/chart\/candles/);
+  assert.equal(source.includes("demoStart"), false);
 });
 
 test("in-page store lists all 25 symbols without writing records", () => {
