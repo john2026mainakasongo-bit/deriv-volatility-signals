@@ -8,12 +8,13 @@ This is an educational price-rule display. It is not financial advice. It does n
 
 ```bash
 npm install
+npm run build
 npm start
 ```
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The trading view is at [http://127.0.0.1:8787/#/trade](http://127.0.0.1:8787/#/trade).
+`npm start` serves the desk with Next.js. The local Node desk is still available with `npm run start:node` on [http://127.0.0.1:8787](http://127.0.0.1:8787). The trading view is at `/#/trade`.
 
-The published host may serve only the `public/` files. If `/api/snapshot` is missing, the same alerts engine runs in the browser and fills the symbol list from that in-page desk. Chart-only names use the Deriv chart quotes. A browser cannot open the TradingView chart socket directly. When the Node server is running it serves `/api/chart/status`, `/api/chart/candles`, and `/api/chart/quotes`, and it also relays `/api/chart-feed`. The browser desk uses those routes when they answer. If the chart quote still fails, the row says the quote is unavailable. The desk does not substitute a demo price. The desk still never places orders.
+If `/api/snapshot` is missing, the same alerts engine runs in the browser and fills the symbol list from that in-page desk. Chart-only names use the Deriv chart quotes. A browser cannot open the TradingView chart socket directly. The Next.js server and the Node desk both serve `/api/chart/status`, `/api/chart/candles`, and `/api/chart/quotes`. The Node desk also relays `/api/chart-feed`. The browser desk uses those routes when they answer. A host that serves only the `public/` files has no chart quote route, so those rows say the quote is unavailable. The desk does not substitute a demo price. The desk still never places orders.
 
 ```bash
 npm test

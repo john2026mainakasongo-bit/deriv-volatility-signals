@@ -53,6 +53,7 @@ export class TradingViewFeed {
     this.lastError = null;
     this.quoteHandlers = new Set();
     this.subscribed = new Set();
+    this.quoted = new Set();
     this.pendingSeries = new Map();
     this.seriesSeq = 1;
     this.seriesChain = Promise.resolve();
@@ -128,11 +129,15 @@ export class TradingViewFeed {
     ws.on("open", () => {
       this.connected = true;
       this.lastError = null;
+      this.quoted.clear();
       this.#send("set_auth_token", ["unauthorized_user_token"]);
       this.#send("chart_create_session", [this.chartSession, ""]);
       this.#send("quote_create_session", [this.quoteSession]);
       this.#send("quote_set_fields", [this.quoteSession, "lp", "bid", "ask", "lp_time", "short_name"]);
-      for (const symbol of this.subscribed) this.#send("quote_add_symbols", [this.quoteSession, symbol]);
+      for (const symbol of this.subscribed) {
+        this.quoted.add(symbol);
+        this.#send("quote_add_symbols", [this.quoteSession, symbol]);
+      }
     });
     ws.on("message", (raw) => this.#onMessage(raw));
     ws.on("close", () => {
@@ -223,6 +228,7 @@ export class TradingViewFeed {
       if (packet?.m === "symbol_error" || packet?.m === "series_error" || packet?.m === "critical_error") {
         const message = JSON.stringify(packet.p || packet).slice(0, 180);
         this.lastError = message;
+        if (/already in session/i.test(message)) continue;
         this.#rejectSeries(message);
       }
     }
@@ -307,6 +313,8 @@ export class TradingViewFeed {
       return;
     }
     await this.#ready();
+    if (this.quoted.has(symbol)) return;
+    this.quoted.add(symbol);
     this.#send("quote_add_symbols", [this.quoteSession, symbol]);
   }
 }
