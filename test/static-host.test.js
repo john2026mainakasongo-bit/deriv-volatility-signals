@@ -40,12 +40,19 @@ test("trading view keeps every timeframe control in one strip", () => {
 test("browser chart feed can use HTTP chart quotes when the Node API answers", () => {
   const source = readFileSync(new URL("../public/engine/tradingview.js", import.meta.url), "utf8");
   const server = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
+  const nextStatus = readFileSync(new URL("../app/api/chart/status/route.js", import.meta.url), "utf8");
+  const nextCandles = readFileSync(new URL("../app/api/chart/candles/route.js", import.meta.url), "utf8");
+  const quotes = readFileSync(new URL("../server/chart-quotes.js", import.meta.url), "utf8");
   assert.match(source, /\/api\/chart\/status/);
   assert.match(source, /\/api\/chart\/candles/);
   assert.match(source, /\/api\/chart\/quotes/);
   assert.match(server, /\/api\/chart\/status/);
   assert.match(server, /\/api\/chart\/candles/);
+  assert.match(nextStatus, /chartStatus/);
+  assert.match(nextCandles, /loadChartCandles/);
+  assert.match(quotes, /CHART_SYMBOLS/);
   assert.equal(source.includes("demoStart"), false);
+  assert.equal(quotes.includes("demoStart"), false);
 });
 
 test("in-page store lists all 25 symbols without writing records", () => {
