@@ -82,7 +82,7 @@ function feedPill(feed) {
 }
 
 function priceCell(row) {
-  if (row.feed === "unavailable") return `— <span class="muted">quote unavailable</span>`;
+  if (row.feed === "unavailable") return `— <span class="muted">${escapeHtml(row.quoteError || "quote unavailable")}</span>`;
   if (row.feed === "live" || row.feed === "chart") return num(row.price);
   return `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`;
 }
@@ -445,6 +445,9 @@ function renderRules() {
       <ul>
         <li>Only closed candles count. An unfinished candle cannot confirm a swing or a trigger.</li>
         <li>Unclear M15 bias is skipped.</li>
+        <li>A new watching or triggered alert waits until H1 is readable. If M5 or H1 points against the setup, the desk skips and does not force an entry.</li>
+        <li>A fake-move flag against the setup blocks a new alert. An alert that is already triggered stays until invalidation or the written stop.</li>
+        <li>A triggered alert also needs a usable spread. If the spread is missing, the desk does not invent one and does not publish the trigger.</li>
         <li>Type A pullback continuation is used only when bias is up or down.</li>
         <li>Type B range rejection is used only when bias is a range.</li>
         <li>Stop and invalidation are written before a triggered alert is published.</li>
@@ -454,7 +457,7 @@ function renderRules() {
         <li>The dashed setup path is a setup guide toward the written take profit. It is not a forecast of the next move.</li>
         <li>Published setups are recorded with the later outcome: target, stop, invalidation, or expiry. That history does not claim a win rate.</li>
         <li>Continuous analysis runs on every symbol, including when no chart is open. It reads M1, M2, M3, M5, M10, M15, M30, H1, H2, H4, H8, and D1, and shows where those timeframes agree or conflict.</li>
-        <li>Fake-move flags cover a failed break, a wick rejection, a reverse through the idea, and a setup that looked valid and then failed. A flag does not loosen the entry checklist.</li>
+        <li>Fake-move flags cover a failed break, a wick rejection, a reverse through the idea, and a setup that looked valid and then failed. A flag against the setup blocks a new entry. It does not loosen the checklist.</li>
         <li>After a published entry, weak follow-through is marked on the chart and in the setup status. The alert stays triggered until invalidation or the written stop.</li>
         <li>Watching stays watching until the trigger closes, timeout, invalidation, or the written stop.</li>
         <li>No external model key is configured. Analysis is a deterministic rules engine. No machine-learning model was trained.</li>

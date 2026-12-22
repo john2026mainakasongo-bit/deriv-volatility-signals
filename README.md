@@ -35,6 +35,7 @@ npm test
 - Stop and invalidation written before a triggered alert
 - Type A pullback continuation and Type B range rejection on closed candles
 - Unclear M15 bias is skipped
+- An entry is published only when the closed-candle checklist passes. A new alert waits for readable H1 candles. If M5 or H1 points against the setup, or a fake-move flag points against it, the desk skips and does not force an entry. A triggered alert also needs a usable spread. The trading view shows each checklist gate. This is not a forecast and not a claim of accuracy.
 
 ## Live versus demo
 
@@ -52,4 +53,4 @@ The server keeps one Deriv public WebSocket. The trading view follows the open s
 
 ## Rules
 
-Default entry timeframes are bias M15, setup M5, and trigger M1. Analysis also reads the other available candle timeframes and does not change that checklist. Only closed candles count. Signals are labeled as price-rule events. Analysis is educational, not financial advice, and not a forecast. The desk never places, modifies, or closes orders.
+Default entry timeframes are bias M15, setup M5, and trigger M1. H1 must be readable and must not point against a new setup. Analysis also reads the other available candle timeframes. A lower-timeframe pullback can disagree with the bias without forcing an entry. Only closed candles count. Signals are labeled as price-rule events. Analysis is educational, not financial advice, and not a forecast. The desk never places, modifies, or closes orders.

@@ -417,6 +417,57 @@ function heldTrigger(held, plan, price, spread, cost) {
   return next;
 }
 
+function structureAgainst(candles, direction) {
+  if (!direction || !candles || candles.length < 20) return null;
+  const bias = classifyBias(candles);
+  if (direction === "long" && bias.state === "down") return bias;
+  if (direction === "short" && bias.state === "up") return bias;
+  return null;
+}
+
+function h1Ready(h1) {
+  return Array.isArray(h1) && h1.length >= 20;
+}
+
+export function trapAgainst(trap, direction) {
+  if (!trap || !direction || trap.kind === "setup-failed") return null;
+  if (direction === "long" && trap.side === "up") return trap;
+  if (direction === "short" && trap.side === "down") return trap;
+  return null;
+}
+
+function confirmationChecklist({ bias, plan, m5, h1, status, cost }) {
+  const m5Against = structureAgainst(m5, plan?.direction);
+  const h1Against = structureAgainst(h1, plan?.direction);
+  const h1Loaded = h1Ready(h1);
+  return [
+    { id: "closed", pass: true, label: "Only closed candles count." },
+    { id: "bias", pass: Boolean(bias?.state && bias.state !== "unclear"), label: bias?.state === "unclear" ? bias.reason : `M15 bias is ${bias?.state || "unread"}.` },
+    {
+      id: "m5",
+      pass: Boolean(plan?.direction) && !m5Against,
+      label: !plan?.direction ? "No setup direction to compare with M5." : m5Against ? "M5 structure points against this setup." : "M5 structure does not point against this setup.",
+    },
+    {
+      id: "h1",
+      pass: Boolean(plan?.direction) && h1Loaded && !h1Against,
+      label: !plan?.direction ? "No setup direction to compare with H1." : !h1Loaded ? "H1 confirmation is not ready." : h1Against ? "H1 structure points against this setup." : "H1 structure does not point against this setup.",
+    },
+    { id: "cost", pass: Boolean(cost?.pass), label: cost?.reason || "Spread check is not ready." },
+    { id: "zone", pass: Boolean(plan?.inZone || plan?.triggerOk), label: plan?.inZone || plan?.triggerOk ? "Price is in the location zone." : "Price is not in a location zone." },
+    { id: "trigger", pass: Boolean(plan?.triggerOk), label: plan?.triggerOk ? "A closed M1 trigger has printed." : "The closed M1 trigger has not printed." },
+    { id: "publish", pass: status === "watching" || status === "triggered", label: status === "triggered" ? "The closed-candle checklist passed." : status === "watching" ? "Watching only. The trigger has not closed." : "No entry is published." },
+  ];
+}
+
+function confirmationBlock(plan, m5, h1, { requireH1 = false } = {}) {
+  if (!plan?.direction) return null;
+  if (structureAgainst(m5, plan.direction)) return "M5 structure points against this setup. No entry is published.";
+  if (requireH1 && !h1Ready(h1)) return "H1 confirmation is not ready. No entry is published.";
+  if (structureAgainst(h1, plan.direction)) return "H1 structure points against this setup. No entry is published.";
+  return null;
+}
+
 function expiryReached(plan, setup, nowSec) {
   if (!plan?.enteredAt) return false;
   const elapsed = setup.filter((candle) => candle.time >= plan.enteredAt).length;
@@ -430,6 +481,7 @@ export function evaluateSymbol(input) {
   const m1 = closedCandles(input.m1 || [], 60, nowSec);
   const m5 = closedCandles(input.m5 || [], 300, nowSec);
   const m15 = closedCandles(input.m15 || [], 900, nowSec);
+  const h1 = closedCandles(input.h1 || [], 3600, nowSec);
   const price = Number.isFinite(input.price) ? input.price : m1.at(-1)?.close;
   const spread = input.spread;
   const spreadHistory = input.spreadHistory || [];
@@ -439,6 +491,7 @@ export function evaluateSymbol(input) {
     m1,
     m5,
     m15,
+    h1,
     forming: {
       m1: (input.m1 || []).at(-1) || null,
       m5: (input.m5 || []).at(-1) || null,
@@ -508,6 +561,10 @@ export function evaluateSymbol(input) {
     const held = orderPlanLevels({ ...prior.plan });
     const trigger = heldTrigger(held, plan, price, spread, cost);
     if (trigger) {
+      const blocked = confirmationBlock(trigger, m5, h1, { requireH1: true });
+      if (blocked) {
+        return result("skipped", blocked, { chart, price, bias, plan: trigger, cost, id: prior.id, m5, h1 });
+      }
       return result("triggered", "Closed-candle trigger passed and the checklist passed.", {
         chart,
         price,
@@ -515,7 +572,13 @@ export function evaluateSymbol(input) {
         plan: trigger,
         cost,
         id: prior.id,
+        m5,
+        h1,
       });
+    }
+    const heldBlock = confirmationBlock(held, m5, h1);
+    if (heldBlock) {
+      return result("skipped", heldBlock, { chart, price, bias, plan: held, cost, id: prior.id, m5, h1 });
     }
     const inHeldZone = Number.isFinite(held.zoneLow) && Number.isFinite(held.zoneHigh)
       && price >= held.zoneLow && price <= held.zoneHigh;
@@ -608,6 +671,12 @@ export function evaluateSymbol(input) {
     plan.id = prior.id;
   }
 
+  const blocked = confirmationBlock(plan, m5, h1, { requireH1: true });
+  if (blocked) {
+    const waiting = blocked.startsWith("H1 confirmation is not ready");
+    return result(waiting ? "scanning" : "skipped", blocked, { chart, price, bias, cost, plan, m5, h1 });
+  }
+
   if (plan.triggerOk) {
     if (!cost.pass) {
       return result("skipped", cost.reason, { chart, price, bias, cost, plan });
@@ -663,6 +732,14 @@ function result(status, reason, extra) {
     plan: plan && (plan.level != null || plan.stop != null) ? plan : plan || null,
     cost: extra.cost || null,
     chart: extra.chart,
+    checklist: confirmationChecklist({
+      bias: extra.bias,
+      plan,
+      m5: extra.m5 || extra.chart?.m5,
+      h1: extra.h1 || extra.chart?.h1,
+      status,
+      cost: extra.cost,
+    }),
     id: extra.id || null,
     riskNotes: RISK_NOTES,
   };
@@ -694,6 +771,7 @@ export function publicSignal(evaluation, symbol, feed) {
       : null,
     locationZone: plan?.level != null ? { low: plan.zoneLow, high: plan.zoneHigh, level: plan.level } : null,
     triggerRule: plan?.triggerRule || null,
+    checklist: evaluation.checklist || [],
     entryArea: plan?.entryArea || null,
     stop: plan?.stop ?? null,
     invalidation: plan?.invalidation ?? null,

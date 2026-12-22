@@ -298,8 +298,8 @@ function agreementOf(timeframes, direction, biasState) {
     state === "agree"
       ? "Readable timeframes share the same structure."
       : state === "conflict"
-        ? "At least one timeframe points the other way. The entry checklist is unchanged."
-        : "Timeframes do not fully agree. The entry checklist is unchanged.";
+        ? "At least one readable timeframe points the other way. A new entry still needs M5 and H1 not to point against the setup."
+        : "Timeframes do not fully agree. A pullback can disagree with the bias. A new entry still needs the closed-candle checklist.";
   return { state, agree, conflict, mixed, reference: want || null, reason };
 }
 
