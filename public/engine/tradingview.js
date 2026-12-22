@@ -77,27 +77,49 @@ export class TradingViewFeed {
     return `${proto}//${host}/api/chart-feed`;
   }
 
-  async #detectTransport() {
-    if (this.transport) return this.transport;
-    if (this.transportReady) return this.transportReady;
-    this.transportReady = (async () => {
-      try {
-        const res = await fetch("/api/chart/status", { cache: "no-store" });
-        const type = res.headers.get("content-type") || "";
-        if (res.ok && type.includes("application/json")) {
-          const body = await res.json();
-          if (body?.chartQuotes) {
-            this.transport = "http";
-            return this.transport;
-          }
-        }
-      } catch {
-        // The published host may serve only public files.
+  async #probeHttp() {
+    try {
+      const res = await fetch("/api/chart/status", { cache: "no-store" });
+      const type = res.headers.get("content-type") || "";
+      if (res.ok && type.includes("application/json")) {
+        const body = await res.json();
+        if (body?.chartQuotes) return true;
+      } else {
+        this.lastError = "Chart quote route did not answer";
       }
-      this.transport = this.#relayUrl() ? "relay" : "direct";
+    } catch (error) {
+      this.lastError = error.message || "Chart quote route did not answer";
+    }
+    try {
+      const res = await fetch("/api/chart/candles?symbol=VOLATILITY_5_INDEX&tf=m1&count=20", { cache: "no-store" });
+      const type = res.headers.get("content-type") || "";
+      if (res.ok && type.includes("application/json")) {
+        const body = await res.json();
+        if (Array.isArray(body?.candles) && body.candles.length) return true;
+        if (body?.error) this.lastError = body.error;
+      } else if (!this.lastError) {
+        this.lastError = `Chart quote route returned ${res.status}`;
+      }
+    } catch (error) {
+      this.lastError = error.message || "Chart quote route did not answer";
+    }
+    return false;
+  }
+
+  async #detectTransport() {
+    if (this.transport === "http" || inNode()) {
+      if (inNode()) this.transport = "direct";
       return this.transport;
-    })();
-    return this.transportReady;
+    }
+    if (await this.#probeHttp()) {
+      this.transport = "http";
+      this.lastError = null;
+      this.#startHttpPoll();
+      return this.transport;
+    }
+    if (!this.lastError) this.lastError = "Chart quote route did not answer";
+    this.transport = this.#relayUrl() ? "relay" : "direct";
+    return this.transport;
   }
 
   connect() {
@@ -262,7 +284,7 @@ export class TradingViewFeed {
     const res = await fetch(`/api/chart/candles?${query}`, { cache: "no-store" });
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(body.candles) || !body.candles.length) {
-      throw new Error(body.error || "Chart quote unavailable");
+      throw new Error(body.error || `Chart quote route returned ${res.status}`);
     }
     return body.candles;
   }

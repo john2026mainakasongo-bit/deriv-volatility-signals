@@ -46,6 +46,8 @@ test("browser chart feed can use HTTP chart quotes when the Node API answers", (
   assert.match(source, /\/api\/chart\/status/);
   assert.match(source, /\/api\/chart\/candles/);
   assert.match(source, /\/api\/chart\/quotes/);
+  assert.match(source, /VOLATILITY_5_INDEX/);
+  assert.match(source, /this\.transport === "http"/);
   assert.match(server, /\/api\/chart\/status/);
   assert.match(server, /\/api\/chart\/candles/);
   assert.match(nextStatus, /chartStatus/);

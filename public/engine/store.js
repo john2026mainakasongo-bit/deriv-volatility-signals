@@ -1,7 +1,7 @@
 import { aggregate, applyTick, median } from "./candles.js";
 import { analyzeSymbol, ENGINE_LABEL, ENGINE_NOTE } from "./analysis.js";
 import { advanceDemoBook, createDemoBook, forceInvalidationPrice, seedPrior, stallFollowThrough } from "./demo.js";
-import { evaluateSymbol, findSwings, orderPlanLevels, publicSignal } from "./engine.js";
+import { evaluateSymbol, findSwings, orderPlanLevels, publicSignal, trapAgainst } from "./engine.js";
 import { setupOutcome } from "./outcomes.js";
 import { RecordBook } from "./records.js";
 import { LiveFeed } from "./live.js";
@@ -65,6 +65,7 @@ export class SignalStore {
         loaded: !symbol.apiCode && !symbol.tvSymbol,
         extraLoaded: false,
         quoteFailedAt: 0,
+        quoteError: null,
       });
     }
     this.live.onTick((tick) => this.#onTick(tick));
@@ -164,8 +165,9 @@ export class SignalStore {
     state.loaded = true;
     state.extraLoaded = true;
     state.quoteFailedAt = Date.now();
+    state.quoteError = error?.message || String(error || "Quote unavailable");
     state.seriesRevision += 1;
-    this.liveError = error?.message || String(error || "Quote unavailable");
+    this.liveError = state.quoteError;
   }
 
   #loadDemo(state, now) {
@@ -258,6 +260,7 @@ export class SignalStore {
       state.loaded = true;
       state.demoBook = null;
       state.quoteFailedAt = 0;
+      state.quoteError = null;
       state.seriesRevision += 1;
       await this.chart.subscribe(state.symbol.tvSymbol);
       this.#evaluateState(state);
@@ -468,10 +471,12 @@ export class SignalStore {
     const state = [...this.symbols.values()].find((item) => item.symbol.tvSymbol && quote.symbol === `DERIV:${item.symbol.tvSymbol}` && item.feedKind === "chart");
     if (!state || !state.loaded) return;
     state.price = quote.quote;
-    if (Number.isFinite(quote.bid) && Number.isFinite(quote.ask)) {
-      state.bid = quote.bid;
-      state.ask = quote.ask;
-      state.spread = Math.max(quote.ask - quote.bid, 0);
+    const bid = Number(quote.bid);
+    const ask = Number(quote.ask);
+    if (Number.isFinite(bid) && Number.isFinite(ask)) {
+      state.bid = bid;
+      state.ask = ask;
+      state.spread = Math.max(ask - bid, 0);
       state.spreadHistory.push(state.spread);
       if (state.spreadHistory.length > 40) state.spreadHistory.shift();
     }
@@ -534,6 +539,7 @@ export class SignalStore {
         m1: state.series.m1,
         m5: state.series.m5,
         m15: state.series.m15,
+        h1: state.series.h1,
         price: state.price,
         spread: state.spread,
         spreadHistory: state.spreadHistory,
@@ -564,6 +570,7 @@ export class SignalStore {
             m1: state.series.m1,
             m5: state.series.m5,
             m15: state.series.m15,
+            h1: state.series.h1,
             price: state.price,
             spread: state.spread,
             spreadHistory: state.spreadHistory,
@@ -594,6 +601,37 @@ export class SignalStore {
       const previousFollow = state.analysis?.followThrough?.state || null;
       const previousAgreement = state.analysis?.agreement?.state || null;
       const priorForTraps = state.prior;
+      const analysis = analyzeSymbol({
+        series: state.series,
+        evaluation,
+        prior: priorForTraps,
+        price: state.price,
+        nowSec: now,
+      });
+      const direction = evaluation.plan?.direction || null;
+      const trap = (analysis.traps || []).find((flag) => trapAgainst(flag, direction)) || null;
+      const alreadyTriggered = priorForTraps?.status === "triggered";
+      if (!alreadyTriggered && trap && (evaluation.status === "watching" || evaluation.status === "triggered")) {
+        evaluation = {
+          ...evaluation,
+          status: "skipped",
+          reason: `${trap.reason} No entry is published.`,
+          checklist: (evaluation.checklist || []).map((gate) => (
+            gate.id === "publish" ? { ...gate, pass: false, label: "No entry is published." } : gate
+          )),
+        };
+      }
+      evaluation = {
+        ...evaluation,
+        checklist: [
+          ...(evaluation.checklist || []),
+          {
+            id: "trap",
+            pass: Boolean(direction) && !trap,
+            label: trap ? trap.reason : direction ? "No fake-move flag points against this setup." : "No setup direction to compare with a fake-move flag.",
+          },
+        ],
+      };
       state.evaluation = evaluation;
       if (evaluation.status === "watching" || evaluation.status === "triggered" || evaluation.status === "expired" || evaluation.status === "invalidated") {
         state.prior = {
@@ -608,14 +646,6 @@ export class SignalStore {
       } else if (evaluation.status === "scanning" && state.prior && (state.prior.status === "expired" || state.prior.status === "invalidated")) {
         state.prior = null;
       }
-
-      const analysis = analyzeSymbol({
-        series: state.series,
-        evaluation,
-        prior: priorForTraps,
-        price: state.price,
-        nowSec: now,
-      });
       state.analysis = analysis;
 
       const feed = this.#feedInfo(state);
@@ -720,6 +750,8 @@ export class SignalStore {
         spread: state.spread,
         status: state.signal?.status || "scanning",
         reason: state.signal?.reason || "",
+        quoteError: state.quoteError || null,
+        checklist: state.signal?.checklist || [],
         direction: state.signal?.direction || null,
         entryType: state.signal?.entryType || null,
         bias: state.signal?.bias?.state || null,

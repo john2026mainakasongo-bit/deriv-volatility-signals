@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels, triggerCandleLeftLevel } from "../public/engine/engine.js";
+import { atr, classifyBias, clipEntryZone, evaluateSymbol, findSwings, orderPlanLevels, trapAgainst, triggerCandleLeftLevel } from "../public/engine/engine.js";
 import { closedCandles } from "../public/engine/candles.js";
 
 function c(time, open, high, low, close) {
@@ -64,6 +64,76 @@ test("up bias needs higher swing high and higher swing low", () => {
   const bias = classifyBias(candles);
   assert.equal(bias.state, "up");
   assert.ok(atr(candles) > 0);
+});
+
+test("a setup is skipped when M5 structure points against the M15 bias", () => {
+  const m15 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 900, END);
+  const m5 = seriesFromTurns([150, 140, 146, 136, 142, 132, 138, 134], 300, END);
+  const m1 = seriesFromTurns([132.3, 131.6, 131.9, 131.2, 131.5, 131, 131.1, 130.8], 60, END);
+  const h1 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 3600, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    h1,
+    price: 130.8,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+  });
+  assert.equal(classifyBias(m15).state, "up");
+  assert.equal(classifyBias(m5).state, "down");
+  assert.equal(result.status, "skipped");
+  assert.match(result.reason, /M5 structure points against this setup/);
+});
+
+test("a setup is skipped when H1 structure points against the M15 bias", () => {
+  const m15 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 900, END);
+  const m5 = seriesFromTurns([120, 136, 128, 142, 132, 146, 136, 140], 300, END);
+  const m1 = seriesFromTurns([136, 135.4, 135.8, 135.2, 135.5, 135.1, 135.3, 135], 60, END);
+  const h1 = seriesFromTurns([140, 120, 130, 110, 122, 100, 112, 104], 3600, END);
+  const result = evaluateSymbol({
+    m1,
+    m5,
+    m15,
+    h1,
+    price: 135,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+  });
+  assert.equal(classifyBias(h1).state, "down");
+  assert.equal(result.status, "skipped");
+  assert.match(result.reason, /H1 structure points against this setup/);
+});
+
+test("a fake-move flag against the setup blocks a new entry", () => {
+  assert.equal(trapAgainst({ kind: "wick-rejection", side: "up", reason: "Upper wick." }, "long")?.kind, "wick-rejection");
+  assert.equal(trapAgainst({ kind: "wick-rejection", side: "down", reason: "Lower wick." }, "long"), null);
+  assert.equal(trapAgainst({ kind: "setup-failed", side: "up", reason: "Failed." }, "long"), null);
+});
+
+test("a new setup waits when H1 confirmation is not ready", () => {
+  const m15 = seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 900, END);
+  const m5 = seriesFromTurns([120, 136, 128, 142, 132, 146, 136, 140], 300, END);
+  const m1 = seriesFromTurns([136, 135.4, 135.8, 135.2, 135.5, 135.1, 135.3, 135], 60, END);
+  const input = {
+    m1,
+    m5,
+    m15,
+    price: 135,
+    spread: 0.2,
+    spreadHistory: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+    nowSec: END + 60,
+  };
+  const waiting = evaluateSymbol(input);
+  assert.equal(waiting.status, "scanning");
+  assert.match(waiting.reason, /H1 confirmation is not ready/);
+  const ready = evaluateSymbol({
+    ...input,
+    h1: seriesFromTurns([100, 120, 110, 132, 118, 142, 126, 138], 3600, END),
+  });
+  assert.equal(ready.status, "watching");
 });
 
 test("unclear bias skips and does not publish a trigger", () => {

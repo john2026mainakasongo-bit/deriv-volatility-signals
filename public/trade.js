@@ -30,6 +30,12 @@ function tfButtonLabel(tf) {
   return role ? `${role} ${TF_LABEL[tf]}` : TF_LABEL[tf];
 }
 
+function checklistSummary(gates) {
+  if (!Array.isArray(gates) || !gates.length) return "";
+  const passed = gates.filter((gate) => gate.pass).length;
+  return `<span class="muted checklist-summary">Checklist ${passed}/${gates.length} passed. The desk does not force an entry.</span>`;
+}
+
 export function createTradeView(root, helpers) {
   const view = {
     symbol: null,
@@ -637,8 +643,9 @@ export function createTradeView(root, helpers) {
       strip.innerHTML = `
         <div class="entry-status">
           <strong id="trade-title">${detail.name}</strong>
-          <span>${helpers.pill(detail.status)} ${helpers.feedPill(detail.feed)} <b class="live-price">${helpers.num(detail.price)}</b>${detail.feed === "live" ? "" : detail.feed === "chart" ? ` <span class="muted">TradingView Deriv chart quote, not an MT5 login</span>` : detail.feed === "unavailable" ? ` <span class="muted">quote unavailable</span>` : ` <span class="muted">demo price, not a Deriv quote</span>`}</span>
+          <span>${helpers.pill(detail.status)} ${helpers.feedPill(detail.feed)} <b class="live-price">${helpers.num(detail.price)}</b>${detail.feed === "live" ? "" : detail.feed === "chart" ? ` <span class="muted">TradingView Deriv chart quote, not an MT5 login</span>` : detail.feed === "unavailable" ? ` <span class="muted">${detail.quoteError || "quote unavailable"}</span>` : ` <span class="muted">demo price, not a Deriv quote</span>`}</span>
           <span class="muted">${TF_LABEL[view.tf]}${signal.direction ? ` · ${signal.direction}` : ""} · price-rule event${followNote}</span>
+          ${checklistSummary(signal.checklist || detail.checklist)}
         </div>
         ${prices}
       `;
@@ -660,6 +667,11 @@ export function createTradeView(root, helpers) {
           <span>Follow-through</span><b>${analysis?.followThrough?.state || "—"}</b>
         </div>
         <p class="muted">${analysis?.agreement?.reason || ""}</p>
+        <h3>Entry checklist</h3>
+        <ul class="checklist">
+          ${(signal.checklist || detail.checklist || []).map((gate) => `<li class="${gate.pass ? "pass" : "fail"}"><b>${gate.pass ? "Passed" : "Waiting"}</b> · ${gate.label}</li>`).join("") || `<li class="muted">Checklist is not ready.</li>`}
+        </ul>
+        <p class="muted">Watching can open in the location zone. A triggered alert needs the closed M1 rule, a usable spread, H1 confirmation, and no fake-move flag against the setup. The desk does not force an entry. This is not a forecast.</p>
         <p class="muted">${analysis?.trap?.reason || "No fake-move flag on this snapshot."}</p>
         <p class="muted">${analysis?.followThrough?.reason || ""}</p>
         <p class="muted">${(analysis?.notes || []).slice(0, 3).map((note) => note.text).join(" ")}</p>
