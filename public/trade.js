@@ -657,7 +657,12 @@ export function createTradeView(root, helpers) {
     sync(snapshot) {
       if (!snapshot || root.dataset.mode !== "trade") return;
       const select = root.querySelector("#trade-symbol-select");
-      if (select) select.value = encodeURIComponent(view.symbol);
+      if (select && select.options.length === 0 && snapshot.symbols?.length) {
+        renderShell(snapshot);
+        root.dataset.mode = "trade";
+      }
+      const nextSelect = root.querySelector("#trade-symbol-select");
+      if (nextSelect) nextSelect.value = encodeURIComponent(view.symbol);
       root.querySelectorAll("[data-symbol]").forEach((button) => {
         const name = decodeURIComponent(button.dataset.symbol);
         const row = snapshot.symbols.find((item) => item.name === name);
