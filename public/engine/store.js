@@ -764,7 +764,7 @@ export class SignalStore {
       };
     });
     const liveCount = rows.filter((row) => row.feed === "live").length;
-    const chartCount = rows.filter((row) => row.feed === "chart").length;
+    const chartCount = rows.filter((row) => row.feed === "chart" && Number.isFinite(row.price)).length;
     const unavailableCount = rows.filter((row) => row.feed === "unavailable").length;
     const demoCount = rows.filter((row) => row.feed === "demo" || row.feed === "demo-fallback").length;
     return {
