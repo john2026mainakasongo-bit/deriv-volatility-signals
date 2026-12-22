@@ -41,4 +41,6 @@ export const FEED_NOTES = {
     "Demo feed. This name is absent from the public Deriv price feed available to this app, and no MT5 credentials are configured.",
   demoFallback:
     "Demo fallback. The live public feed did not return usable candles for this symbol.",
+  unavailable:
+    "Quote unavailable. The Deriv chart quote did not load. No demo price is shown.",
 };

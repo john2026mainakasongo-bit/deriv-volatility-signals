@@ -22,8 +22,20 @@ export function openSocket(url, headers) {
         return;
       }
       raw.addEventListener(event, (ev) => {
-        if (event === "message") handler(ev.data);
-        else if (event === "error") handler(ev.error || new Error("WebSocket error"));
+        if (event === "message") {
+          const data = ev.data;
+          if (typeof Blob !== "undefined" && data instanceof Blob) {
+            data.text().then((text) => handler(text));
+            return;
+          }
+          if (data instanceof ArrayBuffer) {
+            handler(new TextDecoder().decode(data));
+            return;
+          }
+          handler(typeof data === "string" ? data : String(data));
+          return;
+        }
+        if (event === "error") handler(ev.error || new Error("WebSocket error"));
         else handler(ev);
       });
     },

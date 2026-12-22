@@ -13,7 +13,7 @@ npm start
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The trading view is at [http://127.0.0.1:8787/#/trade](http://127.0.0.1:8787/#/trade).
 
-The published host may serve only the `public/` files. If `/api/snapshot` is missing, the same alerts engine runs in the browser and fills the symbol list from that in-page desk. The desk still never places orders.
+The published host may serve only the `public/` files. If `/api/snapshot` is missing, the same alerts engine runs in the browser and fills the symbol list from that in-page desk. Chart-only names use the Deriv chart quotes. A browser cannot open that chart socket directly, so the Node server relays `/api/chart-feed` when it is running. If the chart quote still fails, the row says the quote is unavailable. The desk still never places orders.
 
 ```bash
 npm test
@@ -41,8 +41,9 @@ No MT5 login or Deriv account credentials are configured.
 
 - **Live public feed:** names that the public Deriv Options WebSocket returns without credentials. These quotes are not a Kenya MT5 Market Watch export. Kenya account availability remains unconfirmed.
 - **Deriv chart quote:** names the public options feed rejects, including Volatility 5 Index. Those prices come from TradingView’s Deriv chart symbols. The UI labels them as TradingView Deriv chart quotes, not an MT5 login.
-- **Demo feed:** used only when neither public source returns a quote. The UI labels those rows as demo.
-- If a live or chart request fails, that symbol switches to a labeled demo fallback.
+- **Demo feed:** used only for a name that has neither a public options symbol nor a Deriv chart symbol.
+- If a Deriv chart quote fails, that symbol says the quote is unavailable. The desk does not substitute the demo price scale.
+- If a live public-feed request fails, that symbol can still switch to a labeled demo fallback.
 
 The classic host `ws.derivws.com` is not used. From the build environment it returned HTTP 530.
 

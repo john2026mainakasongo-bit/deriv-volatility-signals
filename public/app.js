@@ -69,19 +69,35 @@ function escapeHtml(value) {
 }
 
 function feedPill(feed) {
-  const label = feed === "live" ? "live public feed" : feed === "chart" ? "Deriv chart quote" : feed === "demo-fallback" ? "demo fallback" : "demo feed";
+  const label = feed === "live"
+    ? "live public feed"
+    : feed === "chart"
+      ? "Deriv chart quote"
+      : feed === "unavailable"
+        ? "quote unavailable"
+        : feed === "demo-fallback"
+          ? "demo fallback"
+          : "demo feed";
   return `<span class="pill ${feed}">${label}</span>`;
+}
+
+function priceCell(row) {
+  if (row.feed === "unavailable") return `— <span class="muted">quote unavailable</span>`;
+  if (row.feed === "live" || row.feed === "chart") return num(row.price);
+  return `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`;
 }
 
 function setBanner(snapshot) {
   const live = snapshot.feedSummary.liveCount;
   const chart = snapshot.feedSummary.chartCount || 0;
   const demo = snapshot.feedSummary.demoCount;
+  const unavailable = snapshot.feedSummary.unavailableCount || 0;
   banner.hidden = false;
   const onTrade = (location.hash || "").includes("/trade");
+  const unavailableNote = unavailable ? ` · <strong>${unavailable} quote unavailable</strong>` : "";
   banner.innerHTML = onTrade
-    ? `<strong>${live} live</strong> · <strong>${chart} Deriv chart quotes</strong> · <strong>${demo} demo</strong> · Rules engine cycle ${snapshot.analysisCycles || 0} · These prices are not a Kenya MT5 login. Alerts only. Educational, not financial advice, not a forecast.`
-    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${chart} symbols use TradingView quotes for the Deriv chart, because the public options feed does not list those names. ${demo} symbols use a labeled demo feed. These prices are not a Kenya MT5 login. ${snapshot.analysisNote || ""} ${snapshot.kenyaNote}`;
+    ? `<strong>${live} live</strong> · <strong>${chart} Deriv chart quotes</strong> · <strong>${demo} demo</strong>${unavailableNote} · Rules engine cycle ${snapshot.analysisCycles || 0} · These prices are not a Kenya MT5 login. Alerts only. Educational, not financial advice, not a forecast.`
+    : `<strong>Feed status.</strong> ${live} symbols use live Deriv public prices. ${chart} symbols use TradingView quotes for the Deriv chart, because the public options feed does not list those names. ${demo} symbols use a labeled demo feed.${unavailable ? ` ${unavailable} chart quotes are unavailable.` : ""} These prices are not a Kenya MT5 login. ${snapshot.analysisNote || ""} ${snapshot.kenyaNote}`;
 }
 
 async function loadSnapshot() {
@@ -136,7 +152,7 @@ function renderOverview() {
             <tr>
               <td><a href="#/trade/${encodeURIComponent(row.name)}">${row.name}</a><div class="muted">${row.family}</div></td>
               <td>${feedPill(row.feed)}</td>
-              <td>${row.feed === "live" || row.feed === "chart" ? num(row.price) : `${num(row.price)} <span class="muted">demo, not a Deriv price</span>`}</td>
+              <td>${priceCell(row)}</td>
               <td>${row.bias || "—"}<div class="muted">TF ${row.agreement || "—"}</div></td>
               <td>${pill(row.status)}${row.followThrough === "weak" ? `<div class="muted">weak follow-through</div>` : ""}</td>
               <td>${row.entryType || "—"}<div class="muted">${row.direction || ""}</div></td>

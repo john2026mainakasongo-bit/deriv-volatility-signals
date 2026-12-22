@@ -2,6 +2,7 @@ import express from "express";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import app, { started } from "./server/index.js";
+import { attachChartRelay } from "./server/chart-relay.js";
 
 const port = Number(process.env.PORT || 8787);
 const launchedDirectly =
@@ -12,9 +13,10 @@ if (typeof express !== "function") {
 }
 
 if (launchedDirectly) {
-  app.listen(port, "0.0.0.0", () => {
+  const server = app.listen(port, "0.0.0.0", () => {
     console.log(`Alerts-only dashboard listening on http://127.0.0.1:${port}`);
   });
+  attachChartRelay(server);
 }
 
 await started;

@@ -62,9 +62,19 @@ export class TradingViewFeed {
     this.quoteHandlers.add(handler);
   }
 
+  #endpoint() {
+    const inNode = typeof process !== "undefined" && process.versions?.node;
+    if (inNode) return { url: TV_URL, headers: { Origin: "https://www.tradingview.com" } };
+    const host = globalThis.location?.host;
+    if (!host) return { url: TV_URL };
+    const proto = globalThis.location?.protocol === "https:" ? "wss:" : "ws:";
+    return { url: `${proto}//${host}/api/chart-feed` };
+  }
+
   connect() {
     if (this.ws && (this.ws.readyState === SOCKET_OPEN || this.ws.readyState === SOCKET_CONNECTING)) return;
-    const ws = openSocket(TV_URL, { Origin: "https://www.tradingview.com" });
+    const endpoint = this.#endpoint();
+    const ws = openSocket(endpoint.url, endpoint.headers);
     this.ws = ws;
     ws.on("open", () => {
       this.connected = true;
@@ -151,6 +161,9 @@ export class TradingViewFeed {
     this.connect();
     const started = Date.now();
     while (!this.ws || this.ws.readyState !== SOCKET_OPEN) {
+      if (this.ws && this.ws.readyState !== SOCKET_CONNECTING && this.ws.readyState !== SOCKET_OPEN) {
+        throw new Error(this.lastError || "Chart quote feed did not connect");
+      }
       if (Date.now() - started > 12000) throw new Error("Chart quote feed did not connect");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
