@@ -21,7 +21,10 @@ npm test
 
 - All 25 symbol names, exact MT5-style spelling
 - Signal status: watching, triggered, expired, invalidated, skipped
-- Chart context on bias M15, setup M5, and trigger M1
+- Chart context on bias M15, setup M5, and trigger M1, plus the other candle timeframes the public feeds return: M2, M3, M10, M30, H1, H2, H4, H8, and D1
+- Continuous closed-candle analysis on all 25 symbols, including when no chart is open. The desk labels this as a deterministic rules engine. No external model is used.
+- Timeframe agreement or conflict, fake-move flags, and weak follow-through after a published entry
+- Stored analysis records for each symbol and each strategy: snapshot, decision, reasons, and later outcome
 - A compact trading view where the chart is the main surface. Watching and triggered setups show entry, stop, invalidation, and take profit. A dashed setup path runs from the latest candle toward the take profit. That path is a setup guide, not a forecast. Skipped symbols show the skip reason.
 - If another symbol triggers while a different chart is open, a small popup names that symbol. Clicking it opens that chart.
 - The alert log records each published setup and its later outcome: target, stop, invalidation, or expiry. The history is not a win rate.
@@ -45,4 +48,4 @@ The server keeps one Deriv public WebSocket. The trading view follows the open s
 
 ## Rules
 
-Default timeframes are bias M15, setup M5, and trigger M1. Only closed candles count. Signals are labeled as price-rule events.
+Default entry timeframes are bias M15, setup M5, and trigger M1. Analysis also reads the other available candle timeframes and does not change that checklist. Only closed candles count. Signals are labeled as price-rule events. Analysis is educational, not financial advice, and not a forecast. The desk never places, modifies, or closes orders.

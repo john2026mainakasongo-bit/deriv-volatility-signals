@@ -1,5 +1,31 @@
 import { aggregate, applyTick, bucketStart, closedCandles } from "./candles.js";
 import { atr, findSwings } from "./engine.js";
+import { TIMEFRAMES } from "./timeframes.js";
+
+function seriesFromM1(m1) {
+  const series = { m1 };
+  for (const tf of TIMEFRAMES) {
+    if (tf.id === "m1") continue;
+    series[tf.id] = aggregate(m1, tf.seconds);
+    if (series[tf.id].length < 36) series[tf.id] = extendSeries(series[tf.id], tf.seconds, 48);
+  }
+  return series;
+}
+
+function extendSeries(candles, step, count) {
+  if (!candles.length) return candles;
+  const out = candles.map((candle) => ({ ...candle }));
+  while (out.length < count) {
+    const first = out[0];
+    const drift = (first.close - first.open) * 0.35;
+    const close = first.open;
+    const open = close - drift;
+    const high = Math.max(open, close) + Math.abs(first.high - first.low) * 0.35;
+    const low = Math.min(open, close) - Math.abs(first.high - first.low) * 0.35;
+    out.unshift({ time: first.time - step, open, high, low, close });
+  }
+  return out;
+}
 
 function mulberry32(seed) {
   let t = seed >>> 0;
@@ -62,17 +88,13 @@ function buildHistory(symbol, nowSec, closes, scale) {
   const start = end - (closes.length - 1) * 60;
   const rand = mulberry32(hashName(symbol.name) ^ 0x9e3779b9);
   const m1 = candlesFromCloses(closes, start, 60, rand, scale);
-  return {
-    m1,
-    m5: aggregate(m1, 300),
-    m15: aggregate(m1, 900),
-  };
+  return seriesFromM1(m1);
 }
 
 function noisyTrend(symbol, nowSec, drift) {
   const rand = mulberry32(hashName(symbol.name));
   const scale = Math.max(symbol.demoStart * (symbol.vol / 100) * 0.0015, symbol.demoStart * 0.0004);
-  const length = 420;
+  const length = 2200;
   const closes = path(length, symbol.demoStart, (prev) => {
     const shock = (rand() - 0.5) * 2 * scale;
     return Math.max(prev + drift * scale + shock, scale);
@@ -164,7 +186,7 @@ function keepTriggerAbovePullback(history, nowSec) {
   trigger.low = Math.max(Math.min(trigger.low, trigger.open, trigger.close), extreme.low + tick);
   trigger.high = Math.max(trigger.high, trigger.open, trigger.close);
   trigger.low = Math.min(trigger.low, trigger.open, trigger.close);
-  return { m1, m5: aggregate(m1, 300), m15: aggregate(m1, 900) };
+  return seriesFromM1(m1);
 }
 
 function scenarioWatching(symbol, nowSec) {
@@ -264,9 +286,7 @@ export function advanceDemoBook(book, symbol, nowSec) {
   const spread = book.spread;
   return {
     ...book,
-    m1,
-    m5: aggregate(m1, 300),
-    m15: aggregate(m1, 900),
+    ...seriesFromM1(m1),
     price,
     bid: price - spread / 2,
     ask: price + spread / 2,
@@ -295,7 +315,50 @@ export function seedPrior(symbol, evaluation, nowSec) {
       plan: evaluation.plan,
     };
   }
+  if (symbol.name === "Volatility 15 Index" && evaluation.status === "triggered" && evaluation.plan) {
+    const closed = evaluation.chart?.m1 || [];
+    const older = closed.at(-6) || evaluation.plan.triggerCandle;
+    if (!older) return null;
+    return {
+      id: `demo-weak-${symbol.name}`,
+      status: "triggered",
+      reason: "Closed-candle trigger passed and the checklist passed.",
+      plan: {
+        ...evaluation.plan,
+        triggerCandle: older,
+        enteredAt: older.time,
+      },
+    };
+  }
   return null;
+}
+
+export function stallFollowThrough(book, evaluation, nowSec) {
+  if (!evaluation?.plan?.triggerCandle || !book?.m1?.length) return book;
+  const trigger = evaluation.plan.triggerCandle;
+  const floor = Number.isFinite(evaluation.plan.invalidation)
+    ? evaluation.plan.invalidation + Math.abs(evaluation.plan.invalidation) * 0.0002
+    : trigger.close;
+  const step = Math.max(Math.abs(trigger.close) * 0.00005, 0.02);
+  const m1 = book.m1.map((candle) => ({ ...candle }));
+  let price = trigger.close;
+  for (const candle of m1) {
+    if (candle.time <= trigger.time || candle.time + 60 > nowSec) continue;
+    const open = price;
+    price = Math.max(floor, open - step);
+    candle.open = open;
+    candle.close = price;
+    candle.high = Math.max(open, price) + step * 0.15;
+    candle.low = Math.min(open, price) - step * 0.1;
+  }
+  const last = m1.at(-1);
+  return {
+    ...book,
+    ...seriesFromM1(m1),
+    price: last.close,
+    bid: last.close - book.spread / 2,
+    ask: last.close + book.spread / 2,
+  };
 }
 
 export function forceInvalidationPrice(book, evaluation, nowSec) {
@@ -315,13 +378,9 @@ export function forceInvalidationPrice(book, evaluation, nowSec) {
     next.low = Math.min(next.low, next.open, close);
     return next;
   });
-  const m5 = aggregate(m1, 300);
-  const m15 = aggregate(m1, 900);
   return {
     ...book,
-    m1,
-    m5,
-    m15,
+    ...seriesFromM1(m1),
     price: close,
     bid: close - book.spread / 2,
     ask: close + book.spread / 2,

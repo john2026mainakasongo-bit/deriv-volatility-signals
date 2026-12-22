@@ -1,7 +1,8 @@
 import WebSocket from "ws";
+import { resolutionMap } from "./timeframes.js";
 
 const TV_URL = "wss://data.tradingview.com/socket.io/websocket";
-const RESOLUTION = { m1: "1", m5: "5", m15: "15" };
+const RESOLUTION = resolutionMap();
 
 function wrap(message) {
   const payload = JSON.stringify(message);
@@ -181,10 +182,18 @@ export class TradingViewFeed {
           reject(error);
         },
       });
+      const resolution = RESOLUTION[timeframe];
+      if (!resolution) {
+        clearTimeout(timer);
+        this.pendingSeries.delete(id);
+        reject(new Error(`No TradingView resolution for ${timeframe}`));
+        return;
+      }
       this.#send("resolve_symbol", [this.chartSession, symbolId, `DERIV:${tvSymbol}`]);
-      this.#send("create_series", [this.chartSession, id, id, symbolId, RESOLUTION[timeframe], count]);
+      this.#send("create_series", [this.chartSession, id, id, symbolId, resolution, count]);
+    }).finally(() => {
+      this.#send("remove_series", [this.chartSession, id]);
     });
-    this.#send("remove_series", [this.chartSession, id]);
     return bars;
   }
 
