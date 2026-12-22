@@ -3,8 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "data");
-const DATA_FILE = path.join(DATA_DIR, "analysis-records.json");
+const DEFAULT_DATA_DIR = path.join(__dirname, "..", "data");
 const MAX_PER_KEY = 40;
 const OPEN_DECISIONS = new Set(["watching", "triggered"]);
 const CLOSED_DECISIONS = new Set(["invalidated", "expired"]);
@@ -63,17 +62,19 @@ function emptyBook() {
 }
 
 export class RecordBook {
-  constructor({ persist = true } = {}) {
+  constructor({ persist = true, dataDir = DEFAULT_DATA_DIR } = {}) {
     this.book = emptyBook();
     this.dirty = false;
     this.persistEnabled = persist;
+    this.dataDir = dataDir;
+    this.dataFile = path.join(dataDir, "analysis-records.json");
     if (persist) this.load();
   }
 
   load() {
     try {
-      if (!fs.existsSync(DATA_FILE)) return;
-      const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+      if (!fs.existsSync(this.dataFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.dataFile, "utf8"));
       this.book = {
         symbols: parsed.symbols || {},
         strategies: {
@@ -90,9 +91,15 @@ export class RecordBook {
 
   persist() {
     if (!this.dirty || !this.persistEnabled) return;
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DATA_FILE, JSON.stringify(this.book));
-    this.dirty = false;
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.writeFileSync(this.dataFile, JSON.stringify(this.book));
+      this.dirty = false;
+    } catch {
+      // Published hosts can mount the app folder read-only. Keep the in-memory
+      // book and leave the desk running if the save cannot be written.
+      this.persistEnabled = false;
+    }
   }
 
   #push(list, record) {

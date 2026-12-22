@@ -58,6 +58,15 @@ function pill(status) {
   return `<span class="pill ${status}">${status}</span>`;
 }
 
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 function feedPill(feed) {
   const label = feed === "live" ? "live public feed" : feed === "chart" ? "Deriv chart quote" : feed === "demo-fallback" ? "demo fallback" : "demo feed";
   return `<span class="pill ${feed}">${label}</span>`;
@@ -75,16 +84,23 @@ function setBanner(snapshot) {
 }
 
 async function loadSnapshot() {
-  const res = await fetch("/api/snapshot");
-  state.snapshot = await res.json();
-  setBanner(state.snapshot);
-  noteTriggers(state.snapshot);
-  const hash = location.hash.replace(/^#/, "") || "/";
-  if ((hash === "/trade" || hash.startsWith("/trade/")) && app.dataset.mode === "trade") {
-    tradeView.sync(state.snapshot);
-    return;
+  try {
+    const res = await fetch("/api/snapshot");
+    if (!res.ok) throw new Error("Snapshot request failed");
+    const snapshot = await res.json();
+    if (!snapshot || !Array.isArray(snapshot.symbols)) throw new Error("Snapshot missing symbols");
+    state.snapshot = snapshot;
+    setBanner(state.snapshot);
+    noteTriggers(state.snapshot);
+    const hash = location.hash.replace(/^#/, "") || "/";
+    if ((hash === "/trade" || hash.startsWith("/trade/")) && app.dataset.mode === "trade") {
+      tradeView.sync(state.snapshot);
+      return;
+    }
+    route();
+  } catch {
+    if (!state.snapshot) route();
   }
-  route();
 }
 
 function renderOverview() {
@@ -141,7 +157,7 @@ function renderOverview() {
 }
 
 async function renderSymbol(name) {
-  app.innerHTML = `<p class="muted">Loading ${name}…</p>`;
+  app.innerHTML = `<p class="muted">Loading ${escapeHtml(name)}…</p>`;
   const res = await fetch(`/api/symbols/${encodeURIComponent(name)}`);
   if (!res.ok) {
     app.innerHTML = `<p>Unknown symbol.</p>`;
@@ -435,5 +451,6 @@ function renderRules() {
 }
 
 window.addEventListener("hashchange", route);
+route();
 loadSnapshot();
 setInterval(loadSnapshot, 2000);
